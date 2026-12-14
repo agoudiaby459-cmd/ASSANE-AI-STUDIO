@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated ASSANE AI user account profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["member"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "User application project generated or managed in ASSANE AI",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "packageId": { "type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$" },
+        "status": { "type": "string", "enum": ["draft", "building", "ready", "deployed"] },
+        "webUrl": { "type": "string", "maxLength": 300 },
+        "apiUrl": { "type": "string", "maxLength": 300 },
+        "apkVersion": { "type": "string", "maxLength": 30 },
+        "fileCount": { "type": "number" },
+        "tableCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "slug", "description", "packageId", "status", "fileCount", "tableCount", "createdAt", "updatedAt"]
+    },
+    "ProjectFile": {
+      "title": "ProjectFile",
+      "description": "Source code or configuration file inside a project",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "language": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "content": { "type": "string", "maxLength": 200000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "path", "language", "content", "createdAt", "updatedAt"]
+    },
+    "ProjectBranding": {
+      "title": "ProjectBranding",
+      "description": "Visual identity, web icons, and Android adaptive icon settings for a project",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 140 },
+        "primaryColor": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "secondaryColor": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "backgroundColor": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "iconStyle": { "type": "string", "enum": ["geometric", "monogram", "emblem", "minimal"] },
+        "logoSvg": { "type": "string", "maxLength": 50000 },
+        "customLogoDataUrl": { "type": "string", "maxLength": 200000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "appName", "tagline", "primaryColor", "secondaryColor", "backgroundColor", "iconStyle", "logoSvg", "customLogoDataUrl", "createdAt", "updatedAt"]
+    },
+    "ProjectTable": {
+      "title": "ProjectTable",
+      "description": "Database table schema and SQL migration definition for a project",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "columns": { "type": "array" },
+        "sampleRows": { "type": "array" },
+        "sqlMigration": { "type": "string", "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "name", "description", "columns", "sampleRows", "sqlMigration", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "AI agent conversation thread inside a project",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "agentMode": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "title", "agentMode", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Single message inside an AI conversation",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"] },
+        "agent": { "type": "string", "maxLength": 50 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 100000 },
+        "artifactsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "conversationId", "role", "agent", "content", "artifactsCount", "createdAt"]
+    },
+    "OperationLog": {
+      "title": "OperationLog",
+      "description": "Execution, build, test, deployment, or snapshot operation record",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["build", "test", "deploy", "apk", "terminal", "snapshot"] },
+        "status": { "type": "string", "enum": ["running", "success", "error", "blocked"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "logs": { "type": "string", "maxLength": 100000 },
+        "version": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "kind", "status", "summary", "logs", "version", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user ASSANE AI workspace preferences",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferredAiEngine": { "type": "string", "enum": ["auto", "zai", "gemini"] },
+        "defaultPackagePrefix": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "autoTestOnGenerate": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "preferredAiEngine", "defaultPackagePrefix", "autoTestOnGenerate", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profiles (owner-only PII isolation)"
+    },
+    "/userSettings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User workspace preferences"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Projects owned by authenticated users"
+    },
+    "/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ProjectFile" },
+      "description": "Source files belonging to a project"
+    },
+    "/projects/{projectId}/branding/{brandId}": {
+      "schema": { "$ref": "#/entities/ProjectBranding" },
+      "description": "Visual identity and icon assets for a project"
+    },
+    "/projects/{projectId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/ProjectTable" },
+      "description": "Database tables and SQL migrations for a project"
+    },
+    "/projects/{projectId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "AI agent conversation threads for a project"
+    },
+    "/projects/{projectId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Chat messages inside a project conversation"
+    },
+    "/projects/{projectId}/operations/{operationId}": {
+      "schema": { "$ref": "#/entities/OperationLog" },
+      "description": "Execution logs, builds, tests, and snapshots for a project"
+    }
+  }
+}

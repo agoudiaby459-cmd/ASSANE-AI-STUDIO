@@ -1,0 +1,6 @@
+{
+  "name": "ASSANE AI — Plateforme Autonome de Développement Web & Android",
+  "description": "Plateforme autonome de création logicielle : génération d'applications Full-Stack, identité visuelle et icônes, base de données, prévisualisation Web et Android, et orchestration Cloud.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
