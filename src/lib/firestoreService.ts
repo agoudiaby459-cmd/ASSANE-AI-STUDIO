@@ -14,13 +14,18 @@ import {
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
 import type {
+  ApiConnection,
   ChatMessage,
   Conversation,
+  HostedSite,
+  HostingLog,
   OperationLog,
   Project,
   ProjectBranding,
   ProjectFile,
+  ProjectSnapshot,
   ProjectTable,
+  SnapshotFile,
   UserProfile,
   UserSettings,
 } from '../types.ts';
@@ -636,3 +641,405 @@ export async function recordOperationLog(
     handleFirestoreError(error, OperationType.CREATE, ref.path);
   }
 }
+
+// ---------- Project Snapshots & Version Backups ----------
+
+export async function listProjectSnapshots(
+  uid: string,
+  projectId: string
+): Promise<ProjectSnapshot[]> {
+  const path = `projects/${projectId}/snapshots`;
+  try {
+    const q = query(
+      collection(db, 'projects', projectId, 'snapshots'),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<ProjectSnapshot, 'id'>) }))
+      .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createProjectSnapshot(
+  uid: string,
+  projectId: string,
+  input: {
+    version: string;
+    label: string;
+    note?: string;
+    kind: ProjectSnapshot['kind'];
+    files: Array<{ path: string; language: string; content: string }>;
+  }
+): Promise<ProjectSnapshot> {
+  const snapshotId = makeSafeId('snap');
+  const boundedFiles = input.files.slice(0, 200);
+  const totalBytes = boundedFiles.reduce(
+    (sum, f) => sum + new TextEncoder().encode(f.content || '').length,
+    0
+  );
+  const ref = doc(db, 'projects', projectId, 'snapshots', snapshotId);
+  try {
+    await setDoc(ref, {
+      ownerId: uid,
+      projectId,
+      version: (input.version || '1.0.0').slice(0, 40),
+      label: (input.label || 'Sauvegarde').slice(0, 120),
+      note: (input.note || '').slice(0, 500),
+      kind: input.kind,
+      fileCount: boundedFiles.length,
+      totalBytes: Math.min(totalBytes, 50000000),
+      createdAt: serverTimestamp(),
+    });
+
+    await Promise.all(
+      boundedFiles.map((f, idx) => {
+        const fileId = filePathToId(f.path) || `f_${idx}`;
+        return setDoc(doc(db, 'projects', projectId, 'snapshots', snapshotId, 'files', fileId), {
+          ownerId: uid,
+          projectId,
+          snapshotId,
+          path: f.path.slice(0, 250),
+          language: (f.language || 'txt').slice(0, 30),
+          content: (f.content || '').slice(0, 200000),
+          createdAt: serverTimestamp(),
+        });
+      })
+    );
+
+    const snap = await getDoc(ref);
+    return { id: snap.id, ...(snap.data() as Omit<ProjectSnapshot, 'id'>) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function loadSnapshotFiles(
+  uid: string,
+  projectId: string,
+  snapshotId: string
+): Promise<SnapshotFile[]> {
+  const path = `projects/${projectId}/snapshots/${snapshotId}/files`;
+  try {
+    const q = query(
+      collection(db, 'projects', projectId, 'snapshots', snapshotId, 'files'),
+      where('ownerId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SnapshotFile, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteProjectSnapshot(
+  uid: string,
+  projectId: string,
+  snapshotId: string
+): Promise<void> {
+  const ref = doc(db, 'projects', projectId, 'snapshots', snapshotId);
+  try {
+    const filesSnap = await getDocs(
+      query(
+        collection(db, 'projects', projectId, 'snapshots', snapshotId, 'files'),
+        where('ownerId', '==', uid),
+        limit(250)
+      )
+    );
+    await Promise.all(filesSnap.docs.map((d) => deleteDoc(d.ref)));
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, ref.path);
+  }
+}
+
+// ---------- ASSANE AI HOSTING Sites & Logs ----------
+
+export async function listHostedSites(uid: string): Promise<HostedSite[]> {
+  const path = 'hostedSites';
+  try {
+    const q = query(
+      collection(db, 'hostedSites'),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<HostedSite, 'id'>) }))
+      .sort((a, b) => getTimestampMillis(b.updatedAt) - getTimestampMillis(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertHostedSite(
+  uid: string,
+  input: {
+    id?: string;
+    projectId: string;
+    projectName: string;
+    slug: string;
+    url: string;
+    version: string;
+    status: HostedSite['status'];
+    fileCount: number;
+    totalBytes: number;
+    lastLatencyMs?: number;
+    lastHttpStatus?: number;
+  }
+): Promise<HostedSite> {
+  const siteId = input.id || `site_${input.projectId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  const safeSlug = slugifyName(input.slug).slice(0, 80);
+  const ref = doc(db, 'hostedSites', siteId);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        projectName: input.projectName.slice(0, 100),
+        slug: safeSlug,
+        url: input.url.slice(0, 300),
+        version: input.version.slice(0, 40),
+        status: input.status,
+        fileCount: Math.max(0, Math.min(2000, input.fileCount)),
+        totalBytes: Math.max(0, Math.min(50000000, input.totalBytes)),
+        lastLatencyMs: Math.max(0, Math.min(120000, input.lastLatencyMs ?? 0)),
+        lastHttpStatus: Math.max(0, Math.min(599, input.lastHttpStatus ?? 200)),
+        lastCheckedAt: serverTimestamp(),
+        lastDeployedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: siteId,
+        ownerId: uid,
+        projectId: input.projectId,
+        projectName: input.projectName.slice(0, 100),
+        slug: safeSlug,
+        url: input.url.slice(0, 300),
+        version: input.version.slice(0, 40),
+        status: input.status,
+        fileCount: Math.max(0, Math.min(2000, input.fileCount)),
+        totalBytes: Math.max(0, Math.min(50000000, input.totalBytes)),
+        lastLatencyMs: Math.max(0, Math.min(120000, input.lastLatencyMs ?? 0)),
+        lastHttpStatus: Math.max(0, Math.min(599, input.lastHttpStatus ?? 200)),
+        lastCheckedAt: serverTimestamp(),
+        lastDeployedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const snap = await getDoc(ref);
+    return { id: snap.id, ...(snap.data() as Omit<HostedSite, 'id'>) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ref.path);
+  }
+}
+
+export async function updateHostedSiteStatus(
+  siteId: string,
+  status: HostedSite['status']
+): Promise<void> {
+  const ref = doc(db, 'hostedSites', siteId);
+  try {
+    await updateDoc(ref, {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function updateHostedSiteHealth(
+  siteId: string,
+  health: { status: HostedSite['status']; lastLatencyMs: number; lastHttpStatus: number }
+): Promise<void> {
+  const ref = doc(db, 'hostedSites', siteId);
+  try {
+    await updateDoc(ref, {
+      status: health.status,
+      lastLatencyMs: Math.max(0, Math.min(120000, Math.round(health.lastLatencyMs))),
+      lastHttpStatus: Math.max(0, Math.min(599, Math.round(health.lastHttpStatus))),
+      lastCheckedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function deleteHostedSite(uid: string, siteId: string): Promise<void> {
+  const ref = doc(db, 'hostedSites', siteId);
+  try {
+    const logsSnap = await getDocs(
+      query(
+        collection(db, 'hostedSites', siteId, 'logs'),
+        where('ownerId', '==', uid),
+        limit(100)
+      )
+    );
+    await Promise.all(logsSnap.docs.map((d) => deleteDoc(d.ref)));
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, ref.path);
+  }
+}
+
+export async function appendHostingLog(
+  uid: string,
+  siteId: string,
+  projectId: string,
+  entry: { level: HostingLog['level']; event: HostingLog['event']; message: string }
+): Promise<HostingLog> {
+  const logId = makeSafeId('hlog');
+  const ref = doc(db, 'hostedSites', siteId, 'logs', logId);
+  try {
+    await setDoc(ref, {
+      ownerId: uid,
+      siteId,
+      projectId,
+      level: entry.level,
+      event: entry.event,
+      message: entry.message.slice(0, 1000),
+      createdAt: serverTimestamp(),
+    });
+    const snap = await getDoc(ref);
+    return { id: snap.id, ...(snap.data() as Omit<HostingLog, 'id'>) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function loadHostingLogs(uid: string, siteId: string): Promise<HostingLog[]> {
+  const path = `hostedSites/${siteId}/logs`;
+  try {
+    const q = query(
+      collection(db, 'hostedSites', siteId, 'logs'),
+      where('ownerId', '==', uid),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<HostingLog, 'id'>) }))
+      .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ---------- Centralized API Connections Manager (zero secrets in Firestore) ----------
+
+export async function listApiConnections(uid: string): Promise<ApiConnection[]> {
+  const path = 'apiConnections';
+  try {
+    const q = query(
+      collection(db, 'apiConnections'),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<ApiConnection, 'id'>) }))
+      .sort((a, b) => getTimestampMillis(b.updatedAt) - getTimestampMillis(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createApiConnection(
+  uid: string,
+  input: {
+    name: string;
+    category: ApiConnection['category'];
+    baseUrl: string;
+    envVarName: string;
+    authHeaderType: ApiConnection['authHeaderType'];
+    description: string;
+  }
+): Promise<ApiConnection> {
+  const connId = makeSafeId('api');
+  const ref = doc(db, 'apiConnections', connId);
+  const cleanEnv = input.envVarName.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 64);
+  try {
+    await setDoc(ref, {
+      id: connId,
+      ownerId: uid,
+      name: input.name.trim().slice(0, 80),
+      category: input.category,
+      baseUrl: input.baseUrl.trim().slice(0, 250),
+      envVarName: /^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnv) ? cleanEnv : '',
+      authHeaderType: input.authHeaderType,
+      description: input.description.trim().slice(0, 400),
+      enabled: true,
+      lastStatus: 'unknown',
+      lastHttpCode: 0,
+      lastLatencyMs: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const snap = await getDoc(ref);
+    return { id: snap.id, ...(snap.data() as Omit<ApiConnection, 'id'>) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function updateApiConnection(
+  connId: string,
+  updates: Partial<
+    Pick<
+      ApiConnection,
+      'name' | 'category' | 'baseUrl' | 'envVarName' | 'authHeaderType' | 'description' | 'enabled'
+    >
+  >
+): Promise<void> {
+  const ref = doc(db, 'apiConnections', connId);
+  try {
+    const cleanPayload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.name !== undefined) cleanPayload.name = updates.name.trim().slice(0, 80);
+    if (updates.category !== undefined) cleanPayload.category = updates.category;
+    if (updates.baseUrl !== undefined) cleanPayload.baseUrl = updates.baseUrl.trim().slice(0, 250);
+    if (updates.envVarName !== undefined) {
+      const cleanEnv = updates.envVarName.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 64);
+      cleanPayload.envVarName = /^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnv) ? cleanEnv : '';
+    }
+    if (updates.authHeaderType !== undefined) cleanPayload.authHeaderType = updates.authHeaderType;
+    if (updates.description !== undefined) cleanPayload.description = updates.description.trim().slice(0, 400);
+    if (updates.enabled !== undefined) cleanPayload.enabled = Boolean(updates.enabled);
+    await updateDoc(ref, cleanPayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function updateApiConnectionHealth(
+  connId: string,
+  health: { lastStatus: ApiConnection['lastStatus']; lastHttpCode: number; lastLatencyMs: number }
+): Promise<void> {
+  const ref = doc(db, 'apiConnections', connId);
+  try {
+    await updateDoc(ref, {
+      lastStatus: health.lastStatus,
+      lastHttpCode: Math.max(0, Math.min(599, Math.round(health.lastHttpCode))),
+      lastLatencyMs: Math.max(0, Math.min(120000, Math.round(health.lastLatencyMs))),
+      lastCheckedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function deleteApiConnection(connId: string): Promise<void> {
+  const ref = doc(db, 'apiConnections', connId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, ref.path);
+  }
+}
+

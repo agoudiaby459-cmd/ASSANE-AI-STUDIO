@@ -26,7 +26,7 @@
         "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
         "description": { "type": "string", "maxLength": 1000 },
         "packageId": { "type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$" },
-        "status": { "type": "string", "enum": ["draft", "building", "ready", "deployed"] },
+        "status": { "type": "string", "enum": ["draft", "building", "ready", "deployed", "suspended"] },
         "webUrl": { "type": "string", "maxLength": 300 },
         "apiUrl": { "type": "string", "maxLength": 300 },
         "apkVersion": { "type": "string", "maxLength": 30 },
@@ -51,6 +51,100 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "projectId", "path", "language", "content", "createdAt", "updatedAt"]
+    },
+    "ProjectSnapshot": {
+      "title": "ProjectSnapshot",
+      "description": "Versioned backup metadata for a project",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "kind": { "type": "string", "enum": ["manual", "auto-pre-change", "deploy", "release"] },
+        "fileCount": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "version", "label", "note", "kind", "fileCount", "totalBytes", "createdAt"]
+    },
+    "SnapshotFile": {
+      "title": "SnapshotFile",
+      "description": "Backup copy of a project file inside a snapshot",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "snapshotId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "language": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "content": { "type": "string", "maxLength": 200000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "snapshotId", "path", "language", "content", "createdAt"]
+    },
+    "HostedSite": {
+      "title": "HostedSite",
+      "description": "Hosted web application managed by ASSANE AI HOSTING",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "url": { "type": "string", "maxLength": 300 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "suspended", "error", "deploying"] },
+        "fileCount": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "lastLatencyMs": { "type": "number" },
+        "lastHttpStatus": { "type": "number" },
+        "lastCheckedAt": { "type": "string", "format": "date-time" },
+        "lastDeployedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "projectName", "slug", "url", "version", "status", "fileCount", "totalBytes", "lastLatencyMs", "lastHttpStatus", "createdAt", "updatedAt"]
+    },
+    "HostingLog": {
+      "title": "HostingLog",
+      "description": "Immutable deployment and monitoring log entry for a hosted site",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["info", "success", "warn", "error"] },
+        "event": { "type": "string", "enum": ["deploy", "redeploy", "suspend", "reactivate", "healthcheck", "backup", "rollback"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "siteId", "projectId", "level", "event", "message", "createdAt"]
+    },
+    "ApiConnection": {
+      "title": "ApiConnection",
+      "description": "Managed external API metadata without storing secret values",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["ai", "database", "hosting", "payment", "messaging", "analytics", "custom"] },
+        "baseUrl": { "type": "string", "minLength": 8, "maxLength": 250 },
+        "envVarName": { "type": "string", "maxLength": 64, "pattern": "^([A-Z][A-Z0-9_]{1,63})?$" },
+        "authHeaderType": { "type": "string", "enum": ["bearer", "api-key", "none"] },
+        "description": { "type": "string", "maxLength": 400 },
+        "enabled": { "type": "boolean" },
+        "lastStatus": { "type": "string", "enum": ["unknown", "online", "error"] },
+        "lastHttpCode": { "type": "number" },
+        "lastLatencyMs": { "type": "number" },
+        "lastCheckedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "category", "baseUrl", "envVarName", "authHeaderType", "description", "enabled", "lastStatus", "lastHttpCode", "lastLatencyMs", "createdAt", "updatedAt"]
     },
     "ProjectBranding": {
       "title": "ProjectBranding",
@@ -168,6 +262,14 @@
       "schema": { "$ref": "#/entities/ProjectFile" },
       "description": "Source files belonging to a project"
     },
+    "/projects/{projectId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ProjectSnapshot" },
+      "description": "Versioned backup metadata for a project"
+    },
+    "/projects/{projectId}/snapshots/{snapshotId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/SnapshotFile" },
+      "description": "Snapshot file copies belonging to a project backup"
+    },
     "/projects/{projectId}/branding/{brandId}": {
       "schema": { "$ref": "#/entities/ProjectBranding" },
       "description": "Visual identity and icon assets for a project"
@@ -187,6 +289,18 @@
     "/projects/{projectId}/operations/{operationId}": {
       "schema": { "$ref": "#/entities/OperationLog" },
       "description": "Execution logs, builds, tests, and snapshots for a project"
+    },
+    "/hostedSites/{siteId}": {
+      "schema": { "$ref": "#/entities/HostedSite" },
+      "description": "Hosted web sites and applications managed by ASSANE AI HOSTING"
+    },
+    "/hostedSites/{siteId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/HostingLog" },
+      "description": "Deployment, suspension, and health check logs for hosted sites"
+    },
+    "/apiConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/ApiConnection" },
+      "description": "User-managed external API registry metadata (secrets remain strictly in server process.env)"
     }
   }
 }

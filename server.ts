@@ -4,6 +4,7 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { requireFirebaseAuth, type AuthenticatedRequest } from './server/auth.ts';
 import {
+  createExistingAiToolProvider,
   generateBrandIdentityWithAi,
   generateFixWithAi,
   getAiEngineStatus,
@@ -12,19 +13,39 @@ import {
   type PreferredAiEngine,
 } from './server/ai.ts';
 import {
+  getRunnerLogs,
+  getRunnerStatus,
+  listRunnerBackups,
+  runAutonomousAgent,
+} from './server/autonomousEngine.ts';
+import {
   buildDefaultLogoSvg,
   generateWebAndAndroidBrandFiles,
   type BrandSpec,
 } from './server/branding.ts';
+import fs from 'fs';
 import {
   buildProjectZipBuffer,
   hydratePublishedAppFromSupabase,
   publishWorkspaceWebApp,
+  resolveProjectDir,
   resolvePublishedFilePath,
+  resolveSafeWorkspaceFile,
   runSafeWorkspaceCommand,
   syncFilesToWorkspace,
+  writeWorkspaceFile,
   type AllowedCommand,
 } from './server/workspace.ts';
+import {
+  analyzeProjectWorkspace,
+  buildSuspendedMaintenanceHtml,
+  checkHostedSiteHealth,
+  getWorkspaceResourceUsage,
+  isPublishedSiteSuspended,
+  probeManagedApiConnection,
+  resolvePublicOriginFromRequest,
+  setPublishedSiteStatus,
+} from './server/hosting.ts';
 import {
   getInfraStatusReport,
   probeExternalHttpsUrl,
@@ -32,6 +53,17 @@ import {
   verifyCloudflarePagesAccount,
   verifyGithubAccount,
 } from './server/infra.ts';
+import {
+  downloadRunArtifact,
+  getGithubSandboxStatus,
+  resolveGithubSandboxConfig,
+  verifyGithubRepoAccess,
+} from './server/githubSandboxService.ts';
+import {
+  runGithubSandboxAgentLoop,
+  type SandboxLoopMode,
+  type SandboxTarget,
+} from './server/agentLoop.ts';
 
 async function startServer(): Promise<void> {
   const app = express();
@@ -47,6 +79,10 @@ async function startServer(): Promise<void> {
     const reserved = new Set(['www', 'api', 'studio', 'app', 'assane', 'admin']);
     if (subMatch && subMatch[1] && !reserved.has(subMatch[1]) && !req.path.startsWith('/api/')) {
       const slug = subMatch[1];
+      if (isPublishedSiteSuspended(slug)) {
+        res.status(503).type('html').send(buildSuspendedMaintenanceHtml(slug));
+        return;
+      }
       let filePath = resolvePublishedFilePath(slug, req.path === '/' ? 'index.html' : req.path);
       if (!filePath) {
         const hydrated = await hydratePublishedAppFromSupabase(slug);
@@ -431,19 +467,24 @@ async function startServer(): Promise<void> {
         typeof previousSlug === 'string' ? previousSlug : undefined
       );
 
-      const host = req.get('host');
-      const proto = req.protocol || 'https';
-      const webUrl = `${proto}://${host}/app/${published.slug}`;
-      const publicUrl = `https://assane.ai.studio/app/${published.slug}`;
+      // Re-activate site runtime status whenever published/redeployed
+      setPublishedSiteStatus(published.slug, 'active');
+
+      const origin = resolvePublicOriginFromRequest(req);
+      const webUrl = `${origin}/app/${published.slug}`;
       const subdomainUrl = `https://${published.slug}.assane.ai`;
+      const health = await checkHostedSiteHealth(published.slug, undefined, port);
 
       res.json({
         ok: true,
         slug: published.slug,
         fileCount: published.fileCount,
+        totalBytes: health.totalBytes,
+        httpStatus: health.httpStatus,
+        latencyMs: health.latencyMs,
         supabaseSynced: published.supabaseSynced,
         webUrl,
-        publicUrl,
+        publicUrl: webUrl,
         subdomainUrl,
       });
     } catch (err) {
@@ -454,6 +495,10 @@ async function startServer(): Promise<void> {
   });
 
   const servePublishedApp = async (slug: string, relPath: string, res: express.Response) => {
+    if (isPublishedSiteSuspended(slug)) {
+      res.status(503).type('html').send(buildSuspendedMaintenanceHtml(slug));
+      return;
+    }
     let filePath = resolvePublishedFilePath(slug, relPath);
     if (!filePath) {
       const hydrated = await hydratePublishedAppFromSupabase(slug);
@@ -541,6 +586,461 @@ async function startServer(): Promise<void> {
       });
     }
   });
+
+  // ASSANE AI HOSTING runtime management & monitoring
+  app.post('/api/hosting/status', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const { slug, status, reason } = req.body || {};
+      if (typeof slug !== 'string' || !slug.trim()) {
+        res.status(400).json({ error: 'Slug du site requis.' });
+        return;
+      }
+      if (status !== 'active' && status !== 'suspended') {
+        res.status(400).json({ error: 'Statut invalide (active ou suspended attendu).' });
+        return;
+      }
+      const entry = setPublishedSiteStatus(slug, status, typeof reason === 'string' ? reason : undefined);
+      res.json({ ok: true, slug, ...entry });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur changement de statut hosting.',
+      });
+    }
+  });
+
+  app.post('/api/hosting/health', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { slug, externalUrl } = req.body || {};
+      if (typeof slug !== 'string' || !slug.trim()) {
+        res.status(400).json({ error: 'Slug requis pour le contrôle de santé.' });
+        return;
+      }
+      const result = await checkHostedSiteHealth(
+        slug,
+        typeof externalUrl === 'string' ? externalUrl : undefined,
+        port
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur contrôle de santé.',
+      });
+    }
+  });
+
+  app.get('/api/hosting/resources', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const usage = getWorkspaceResourceUsage(req.user!.uid);
+      res.json(usage);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur lecture des ressources.',
+      });
+    }
+  });
+
+  // Autonomous Development Agent real tool execution endpoint
+  app.post('/api/agent/tool', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const {
+        tool,
+        projectId,
+        projectName,
+        slug,
+        files,
+        filePath,
+        content,
+      } = req.body || {};
+
+      if (!req.user?.uid || typeof projectId !== 'string' || !projectId.trim()) {
+        res.status(400).json({ error: 'projectId requis.' });
+        return;
+      }
+
+      const safeFiles = Array.isArray(files) ? files : [];
+
+      if (tool === 'analyze') {
+        const report = analyzeProjectWorkspace(req.user.uid, projectId, safeFiles);
+        res.json({ ok: true, tool, report });
+        return;
+      }
+
+      if (tool === 'read-file') {
+        if (typeof filePath !== 'string' || !filePath.trim()) {
+          res.status(400).json({ error: 'filePath requis.' });
+          return;
+        }
+        if (safeFiles.length > 0) {
+          syncFilesToWorkspace(req.user.uid, projectId, safeFiles);
+        }
+        const projectDir = resolveProjectDir(req.user.uid, projectId);
+        const resolved = resolveSafeWorkspaceFile(projectDir, filePath);
+        if (!fs.existsSync(resolved)) {
+          res.status(404).json({ error: `Fichier introuvable: ${filePath}` });
+          return;
+        }
+        const fileContent = fs.readFileSync(resolved, 'utf-8');
+        res.json({ ok: true, tool, filePath, content: fileContent, bytes: Buffer.byteLength(fileContent, 'utf-8') });
+        return;
+      }
+
+      if (tool === 'write-file') {
+        if (typeof filePath !== 'string' || typeof content !== 'string') {
+          res.status(400).json({ error: 'filePath et content requis.' });
+          return;
+        }
+        const written = writeWorkspaceFile(req.user.uid, projectId, filePath, content);
+        res.json({ ok: true, tool, ...written });
+        return;
+      }
+
+      if (tool === 'install-deps') {
+        if (safeFiles.length > 0) syncFilesToWorkspace(req.user.uid, projectId, safeFiles);
+        const execResult = await runSafeWorkspaceCommand(req.user.uid, projectId, 'npm-install');
+        res.json({ ok: execResult.exitCode === 0, tool, ...execResult });
+        return;
+      }
+
+      if (tool === 'test') {
+        if (safeFiles.length > 0) syncFilesToWorkspace(req.user.uid, projectId, safeFiles);
+        const execResult = await runSafeWorkspaceCommand(req.user.uid, projectId, 'run-dom-check');
+        res.json({ ok: execResult.exitCode === 0, tool, ...execResult });
+        return;
+      }
+
+      if (tool === 'build') {
+        if (safeFiles.length > 0) syncFilesToWorkspace(req.user.uid, projectId, safeFiles);
+        const execResult = await runSafeWorkspaceCommand(req.user.uid, projectId, 'npm-build');
+        res.json({ ok: execResult.exitCode === 0, tool, ...execResult });
+        return;
+      }
+
+      if (tool === 'deploy') {
+        if (typeof slug !== 'string' || !slug.trim() || safeFiles.length === 0) {
+          res.status(400).json({ error: 'slug et fichiers requis pour déployer.' });
+          return;
+        }
+        syncFilesToWorkspace(req.user.uid, projectId, safeFiles);
+        const published = await publishWorkspaceWebApp(slug, String(projectName || 'ASSANE AI App'), safeFiles);
+        setPublishedSiteStatus(published.slug, 'active');
+        const origin = resolvePublicOriginFromRequest(req);
+        const webUrl = `${origin}/app/${published.slug}`;
+        const health = await checkHostedSiteHealth(published.slug, undefined, port);
+        res.json({
+          ok: health.online,
+          tool,
+          slug: published.slug,
+          webUrl,
+          fileCount: published.fileCount,
+          totalBytes: health.totalBytes,
+          httpStatus: health.httpStatus,
+          latencyMs: health.latencyMs,
+          supabaseSynced: published.supabaseSynced,
+          message: health.message,
+        });
+        return;
+      }
+
+      if (tool === 'verify') {
+        if (typeof slug !== 'string' || !slug.trim()) {
+          res.status(400).json({ error: 'slug requis pour vérifier.' });
+          return;
+        }
+        const health = await checkHostedSiteHealth(slug, undefined, port);
+        res.json({ ok: health.online, tool, health });
+        return;
+      }
+
+      res.status(400).json({ error: `Outil autonome inconnu: ${String(tool)}` });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur exécution outil autonome.',
+      });
+    }
+  });
+
+  // Centralized API manager SSRF-safe connection probe (reads secret solely from process.env)
+  app.post('/api/apis/test', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { baseUrl, envVarName, authHeaderType } = req.body || {};
+      if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
+        res.status(400).json({ error: 'URL de base requise.' });
+        return;
+      }
+      const safeAuth =
+        authHeaderType === 'bearer' || authHeaderType === 'api-key' ? authHeaderType : 'none';
+      const result = await probeManagedApiConnection({
+        baseUrl: baseUrl.trim(),
+        envVarName: typeof envVarName === 'string' ? envVarName.trim() : '',
+        authHeaderType: safeAuth,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Échec test API externe.',
+      });
+    }
+  });
+
+  // Isolated Runner & Autonomous Execution Engine endpoints
+  app.get('/api/runner/status', requireFirebaseAuth, (_req, res) => {
+    res.json(getRunnerStatus());
+  });
+
+  app.get('/api/agent/autonomous/logs/:projectId', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const logs = await getRunnerLogs(req.user!.uid, req.params.projectId, 80);
+      res.json({ logs });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erreur lecture journaux Runner.',
+      });
+    }
+  });
+
+  app.get('/api/agent/autonomous/backups/:projectId', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const backups = await listRunnerBackups(req.user!.uid, req.params.projectId);
+      res.json({ backups });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erreur lecture sauvegardes Runner.',
+      });
+    }
+  });
+
+  app.post('/api/agent/autonomous/stream', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const {
+      projectId,
+      projectSlug,
+      deployedUrl,
+      userRequest,
+      preferredEngine,
+      files,
+    } = req.body || {};
+
+    if (!req.user?.uid || typeof projectId !== 'string' || !projectId.trim()) {
+      res.status(400).json({ error: 'projectId requis.' });
+      return;
+    }
+    if (typeof userRequest !== 'string' || !userRequest.trim()) {
+      res.status(400).json({ error: 'Objectif (userRequest) requis.' });
+      return;
+    }
+
+    const engineStatus = getAiEngineStatus(preferredEngine as PreferredAiEngine);
+    if (engineStatus.activeEngine === 'none') {
+      res.status(503).json({
+        error: 'Aucun moteur ASSANE AI configuré côté serveur.',
+      });
+      return;
+    }
+
+    req.setTimeout(0);
+    res.setTimeout(0);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 12000);
+
+    const sendEvent = (payload: unknown) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      const safeProjectId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const projectRoot = resolveProjectDir(req.user.uid, safeProjectId);
+      if (Array.isArray(files) && files.length > 0) {
+        syncFilesToWorkspace(req.user.uid, safeProjectId, files);
+      }
+
+      const provider = createExistingAiToolProvider(
+        (preferredEngine as PreferredAiEngine) || 'auto'
+      );
+
+      await runAutonomousAgent({
+        provider,
+        uid: req.user.uid,
+        projectId: safeProjectId,
+        projectRoot,
+        projectSlug: typeof projectSlug === 'string' ? projectSlug : undefined,
+        deployedUrl: typeof deployedUrl === 'string' ? deployedUrl : undefined,
+        userRequest: userRequest.trim(),
+        localPort: port,
+        onEvent: sendEvent,
+      });
+    } catch (err) {
+      sendEvent({
+        type: 'error',
+        error: err instanceof Error ? err.message : 'Erreur exécution autonome.',
+      });
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  // GitHub Actions Sandbox Agentic Loop endpoints (secrets strictly server-side in process.env)
+  app.get('/api/sandbox/status', requireFirebaseAuth, (req, res) => {
+    const owner = typeof req.query.owner === 'string' ? req.query.owner : undefined;
+    const repo = typeof req.query.repo === 'string' ? req.query.repo : undefined;
+    const branchPrefix =
+      typeof req.query.branchPrefix === 'string' ? req.query.branchPrefix : undefined;
+    res.json(getGithubSandboxStatus(owner, repo, branchPrefix));
+  });
+
+  app.post('/api/sandbox/verify', requireFirebaseAuth, async (req, res) => {
+    try {
+      const { owner, repo, branchPrefix } = req.body || {};
+      const config = resolveGithubSandboxConfig({
+        owner: typeof owner === 'string' ? owner : undefined,
+        repo: typeof repo === 'string' ? repo : undefined,
+        branchPrefix: typeof branchPrefix === 'string' ? branchPrefix : undefined,
+      });
+      const info = await verifyGithubRepoAccess(config);
+      res.json(info);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Échec vérification dépôt GitHub.',
+      });
+    }
+  });
+
+  app.post('/api/sandbox/run/stream', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const {
+      projectId,
+      projectName,
+      appName,
+      packageId,
+      prompt,
+      mode,
+      target,
+      preferredEngine,
+      existingFiles,
+      githubOwner,
+      githubRepo,
+      branchPrefix,
+      maxAttempts,
+    } = req.body || {};
+
+    if (!req.user?.uid) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
+
+    const safeMode: SandboxLoopMode = mode === 'existing' ? 'existing' : 'generate';
+    const safeTarget: SandboxTarget =
+      target === 'android' || target === 'auto' ? target : 'web';
+
+    if (safeMode === 'generate' && (typeof prompt !== 'string' || !prompt.trim())) {
+      res.status(400).json({ error: 'Décrivez le projet à générer dans le Sandbox.' });
+      return;
+    }
+
+    if (
+      safeMode === 'existing' &&
+      (!Array.isArray(existingFiles) || existingFiles.length === 0)
+    ) {
+      res.status(400).json({ error: 'Aucun fichier dans le projet actif à tester.' });
+      return;
+    }
+
+    req.setTimeout(0);
+    res.setTimeout(0);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 12000);
+
+    const sendEvent = (payload: unknown) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      const safeProjectId = String(projectId || 'sandbox-project').replace(
+        /[^a-zA-Z0-9_-]/g,
+        '_'
+      );
+      const result = await runGithubSandboxAgentLoop(
+        {
+          prompt: typeof prompt === 'string' ? prompt.trim() : '',
+          projectName: String(projectName || 'Projet ASSANE'),
+          appName: String(appName || projectName || 'MonApp'),
+          packageId: String(packageId || 'com.assaneai.app'),
+          mode: safeMode,
+          target: safeTarget,
+          preferredEngine: (preferredEngine as PreferredAiEngine) || 'auto',
+          existingFiles: Array.isArray(existingFiles) ? existingFiles : [],
+          githubOwner: typeof githubOwner === 'string' ? githubOwner : undefined,
+          githubRepo: typeof githubRepo === 'string' ? githubRepo : undefined,
+          branchPrefix: typeof branchPrefix === 'string' ? branchPrefix : undefined,
+          maxAttempts: typeof maxAttempts === 'number' ? maxAttempts : 5,
+        },
+        sendEvent
+      );
+
+      if (result.files.length > 0) {
+        syncFilesToWorkspace(req.user.uid, safeProjectId, result.files);
+      }
+    } catch (err) {
+      sendEvent({
+        type: 'error',
+        stage: 'failed',
+        message: err instanceof Error ? err.message : 'Erreur boucle GitHub Sandbox.',
+        timestamp: new Date().toISOString(),
+      });
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  app.get(
+    '/api/sandbox/artifacts/:owner/:repo/:artifactId/download',
+    requireFirebaseAuth,
+    async (req, res) => {
+      try {
+        const artifactId = Number(req.params.artifactId);
+        const config = resolveGithubSandboxConfig({
+          owner: req.params.owner,
+          repo: req.params.repo,
+        });
+        const file = await downloadRunArtifact(config, artifactId);
+        res.setHeader('Content-Type', file.contentType);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${file.fileName.replace(/"/g, '')}"`
+        );
+        res.send(file.buffer);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Échec téléchargement artefact.',
+        });
+      }
+    }
+  );
 
   // Vite middleware in dev / static dist in production
   if (process.env.NODE_ENV !== 'production') {

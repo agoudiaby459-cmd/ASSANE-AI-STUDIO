@@ -1,23 +1,32 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
+  Archive,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Copy,
   Database,
   Eye,
   FileCode2,
+  Hammer,
   History,
   Loader2,
   MessageSquarePlus,
+  Package,
   Paperclip,
   Pencil,
+  Rocket,
   RotateCcw,
+  SearchCheck,
   Send,
   Sparkles,
+  TestTube2,
   Trash2,
   User as UserIcon,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -75,6 +84,14 @@ interface AssistantWorkspaceProps {
     };
   }) => Promise<void>;
   onRunAutoCheck: () => Promise<void>;
+  onQuickPublish?: () => Promise<void>;
+  onQuickBackup?: (label: string) => Promise<void>;
+  onRecordToolOperation?: (op: {
+    kind: 'build' | 'test' | 'deploy' | 'terminal' | 'snapshot';
+    status: 'success' | 'error';
+    summary: string;
+    logs: string;
+  }) => Promise<void>;
 }
 
 const AGENT_MODES = [
@@ -120,6 +137,9 @@ export function AssistantWorkspace({
   onAppendMessage,
   onApplyOrchestrationResult,
   onRunAutoCheck,
+  onQuickPublish,
+  onQuickBackup,
+  onRecordToolOperation,
 }: AssistantWorkspaceProps) {
   const [prompt, setPrompt] = useState('');
   const [attachedContext, setAttachedContext] = useState<{ name: string; content: string } | null>(null);
@@ -139,6 +159,9 @@ export function AssistantWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [runningTool, setRunningTool] = useState<string | null>(null);
+  const [toolOutput, setToolOutput] = useState<{ ok: boolean; title: string; detail: string } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -233,6 +256,71 @@ export function AssistantWorkspace({
       }, 2000);
     } catch {
       // Clipboard fallback ignored
+    }
+  };
+
+  const handleRunAgentTool = async (
+    tool: 'analyze' | 'install-deps' | 'test' | 'build' | 'deploy' | 'verify'
+  ) => {
+    if (generating || runningTool) return;
+    setRunningTool(tool);
+    setToolOutput(null);
+    try {
+      if (tool === 'deploy' && onQuickPublish) {
+        await onQuickPublish();
+        setToolOutput({
+          ok: true,
+          title: 'Déploiement & vérification',
+          detail: `Application « ${project.name} » publiée et vérifiée en ligne.`,
+        });
+        return;
+      }
+
+      const headers = await getAuthHeaders();
+      const resp = await fetch('/api/agent/tool', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          tool,
+          projectId: project.id,
+          projectName: project.name,
+          slug: project.slug,
+          files: files.map((f) => ({ path: f.path, content: f.content })),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || `Échec de l’outil ${tool}.`);
+      }
+
+      if (tool === 'analyze' && data.report) {
+        const r = data.report;
+        const warns = Array.isArray(r.warnings) && r.warnings.length > 0 ? `\n• ${r.warnings.join('\n• ')}` : '\nAucun avertissement détecté.';
+        const detail = `${r.fileCount} fichier(s), ${r.totalLines} ligne(s), ${Math.round(r.totalBytes / 1024)} Ko.${warns}`;
+        setToolOutput({ ok: true, title: 'Analyse du projet', detail });
+        await onRecordToolOperation?.({ kind: 'terminal', status: 'success', summary: 'Analyse autonome du projet', logs: detail });
+      } else if (tool === 'verify' && data.health) {
+        const h = data.health;
+        setToolOutput({ ok: Boolean(h.online), title: 'Vérification en ligne', detail: h.message });
+        await onRecordToolOperation?.({ kind: 'test', status: h.online ? 'success' : 'error', summary: 'Vérification HTTP site hébergé', logs: h.message });
+      } else {
+        const ok = Boolean(data.ok);
+        const detail = String(data.stdout || data.stderr || data.message || (ok ? 'Terminé.' : 'Échec.')).slice(0, 800);
+        const labels: Record<string, string> = {
+          'install-deps': 'Installation dépendances',
+          test: 'Tests DOM & syntaxe',
+          build: 'Compilation du projet',
+          deploy: 'Déploiement',
+        };
+        setToolOutput({ ok, title: labels[tool] || tool, detail });
+        const kind = tool === 'build' ? 'build' : tool === 'test' ? 'test' : tool === 'deploy' ? 'deploy' : 'terminal';
+        await onRecordToolOperation?.({ kind, status: ok ? 'success' : 'error', summary: labels[tool] || tool, logs: detail });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur exécution outil autonome.';
+      setToolOutput({ ok: false, title: `Outil ${tool}`, detail: msg });
+    } finally {
+      setRunningTool(null);
     }
   };
 
@@ -868,6 +956,141 @@ export function AssistantWorkspace({
                 <span>{f.path}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Autonomous Agent Real Tool Strip */}
+        {!generating && (
+          <div className="border-t border-slate-800/80 bg-[#0D1322] px-3.5 py-2 space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setToolsExpanded((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 hover:text-white"
+              >
+                <Wrench className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Outils d’exécution autonome</span>
+                {toolsExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                )}
+              </button>
+              {runningTool && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Exécution...</span>
+                </span>
+              )}
+            </div>
+
+            {toolsExpanded && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool)}
+                    onClick={() => handleRunAgentTool('analyze')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-md"
+                  >
+                    <SearchCheck className="w-3 h-3 text-sky-400" />
+                    <span>Analyser</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool)}
+                    onClick={() => handleRunAgentTool('install-deps')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-md"
+                  >
+                    <Package className="w-3 h-3 text-violet-400" />
+                    <span>Installer deps</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool)}
+                    onClick={() => handleRunAgentTool('test')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-md"
+                  >
+                    <TestTube2 className="w-3 h-3 text-emerald-400" />
+                    <span>Tester</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool)}
+                    onClick={() => handleRunAgentTool('build')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-md"
+                  >
+                    <Hammer className="w-3 h-3 text-amber-400" />
+                    <span>Compiler</span>
+                  </button>
+                  {onQuickBackup && (
+                    <button
+                      type="button"
+                      disabled={Boolean(runningTool) || files.length === 0}
+                      onClick={async () => {
+                        setRunningTool('backup');
+                        try {
+                          await onQuickBackup(`Sauvegarde rapide ${project.name}`);
+                          setToolOutput({
+                            ok: true,
+                            title: 'Sauvegarde version',
+                            detail: `${files.length} fichier(s) sauvegardé(s) dans ASSANE Cloud.`,
+                          });
+                        } finally {
+                          setRunningTool(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-slate-200 rounded-md"
+                    >
+                      <Archive className="w-3 h-3 text-emerald-400" />
+                      <span>Sauvegarder</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool) || files.length === 0}
+                    onClick={() => handleRunAgentTool('deploy')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-indigo-600/90 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-md"
+                  >
+                    <Rocket className="w-3 h-3" />
+                    <span>Déployer</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(runningTool)}
+                    onClick={() => handleRunAgentTool('verify')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-md"
+                  >
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                    <span>Vérifier URL</span>
+                  </button>
+                </div>
+
+                {toolOutput && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-[11px] flex items-start justify-between gap-2 ${
+                      toolOutput.ok
+                        ? 'bg-emerald-950/35 border-emerald-700/60 text-emerald-200'
+                        : 'bg-rose-950/35 border-rose-700/60 text-rose-200'
+                    }`}
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold">{toolOutput.title}</div>
+                      <pre className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed max-h-28 overflow-y-auto">
+                        {toolOutput.detail}
+                      </pre>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setToolOutput(null)}
+                      className="text-slate-400 hover:text-white shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

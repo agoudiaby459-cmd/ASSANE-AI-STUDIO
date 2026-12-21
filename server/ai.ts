@@ -1181,3 +1181,136 @@ export async function runAutonomousAiAgentStream(
     },
   });
 }
+
+// ============================================================
+// Additive Tool-Calling Adapter for Autonomous Execution Engine
+// Reuses existing Gemini & Z.ai configurations without modifying them.
+// ============================================================
+
+export interface AgentToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface AgentToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface AgentAIProvider {
+  engineLabel: string;
+  generateWithTools(input: {
+    messages: Array<{ role: string; content: string }>;
+    tools: AgentToolDefinition[];
+  }): Promise<{
+    text?: string;
+    toolCalls?: AgentToolCall[];
+    engineUsed?: string;
+  }>;
+}
+
+interface RawToolTurnResponse {
+  text?: string;
+  toolCalls?: Array<{
+    id?: string;
+    name?: string;
+    arguments?: Record<string, unknown>;
+  }>;
+}
+
+export function createExistingAiToolProvider(
+  preferredEngine: PreferredAiEngine = 'auto'
+): AgentAIProvider {
+  const status = getAiEngineStatus(preferredEngine);
+  const initialLabel =
+    status.activeEngine === 'assane-engine-a'
+      ? 'ASSANE AI Flash'
+      : status.activeEngine === 'assane-engine-b'
+        ? 'ASSANE AI Core'
+        : 'ASSANE AI';
+
+  return {
+    engineLabel: initialLabel,
+    async generateWithTools(input) {
+      const systemMessages = input.messages
+        .filter((m) => m.role === 'system')
+        .map((m) => m.content)
+        .join('\n\n');
+
+      const toolsListText = input.tools
+        .map((t) => `- ${t.name}: ${t.description} | params=${JSON.stringify(t.parameters)}`)
+        .join('\n');
+
+      const historyText = input.messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => `[${m.role.toUpperCase()}]\n${m.content}`)
+        .join('\n\n');
+
+      const systemInstruction = `${ASSANE_CREATOR_INSTRUCTION}
+
+${systemMessages}
+
+OUTILS DISPONIBLES :
+${toolsListText}
+
+PROTOCOLE DE RÉPONSE JSON STRICT :
+Retourne UNIQUEMENT un objet JSON valide de la forme :
+{
+  "text": "explication claire en français de ton action ou ton rapport final si aucune autre action outil n'est requise",
+  "toolCalls": [
+    { "id": "call_1", "name": "nom_outil", "arguments": { ... } }
+  ]
+}
+- Si tu dois agir, inspecter, lire, écrire, tester, compiler, sauvegarder ou vérifier, remplis "toolCalls".
+- Ne remplis "toolCalls": [] que lorsque tu as terminé toutes les vérifications réelles requises.`;
+
+      const schema: Schema = {
+        type: Type.OBJECT,
+        properties: {
+          text: { type: Type.STRING },
+          toolCalls: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                name: { type: Type.STRING },
+                arguments: { type: Type.OBJECT },
+              },
+              required: ['name'],
+            },
+          },
+        },
+        required: ['text', 'toolCalls'],
+      };
+
+      const { data, engineLabel } = await callDualAiJson<RawToolTurnResponse>({
+        preferredEngine,
+        systemInstruction,
+        userPrompt: historyText,
+        zaiJsonShapeHint: `{ "text": string, "toolCalls": [{"id": string, "name": string, "arguments": object}] }`,
+        geminiSchema: schema,
+      });
+
+      const validCalls: AgentToolCall[] = (Array.isArray(data.toolCalls) ? data.toolCalls : [])
+        .filter((c) => Boolean(c && typeof c.name === 'string' && c.name.trim()))
+        .map((c, idx) => ({
+          id: typeof c.id === 'string' && c.id.trim() ? c.id : `call_${Date.now()}_${idx}`,
+          name: String(c.name).trim(),
+          arguments:
+            c.arguments && typeof c.arguments === 'object' && !Array.isArray(c.arguments)
+              ? (c.arguments as Record<string, unknown>)
+              : {},
+        }));
+
+      return {
+        text: typeof data.text === 'string' ? data.text : '',
+        toolCalls: validCalls,
+        engineUsed: engineLabel,
+      };
+    },
+  };
+}
+

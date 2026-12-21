@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FileCode2, Plus, Save, Trash2, Wrench } from 'lucide-react';
 import type { PreferredAiEngine, Project, ProjectFile } from '../types.ts';
 import { getAuthHeaders } from '../lib/firebase.ts';
+import { ConfirmModal } from './ConfirmModal.tsx';
 
 interface CodeEditorStudioProps {
   project: Project;
@@ -31,6 +32,13 @@ export function CodeEditorStudio({
   const [showFixPanel, setShowFixPanel] = useState(false);
   const [fixing, setFixing] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    action: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   useEffect(() => {
     if (selectedFile) {
@@ -131,11 +139,18 @@ export function CodeEditorStudio({
           {files.length > 0 && onDeleteAllFiles && (
             <button
               type="button"
-              onClick={async () => {
-                await onDeleteAllFiles();
-                setSelectedFileId('');
-                setDraftContent('');
-                setFeedback('Tous les fichiers ont été effacés.');
+              onClick={() => {
+                setConfirmState({
+                  title: 'Effacer tous les fichiers du projet ?',
+                  description: `Les ${files.length} fichier(s) de ${project.name} seront supprimés. Créez une sauvegarde dans Projets si vous souhaitez pouvoir revenir en arrière.`,
+                  confirmLabel: 'Tout effacer',
+                  action: async () => {
+                    await onDeleteAllFiles();
+                    setSelectedFileId('');
+                    setDraftContent('');
+                    setFeedback('Tous les fichiers ont été effacés.');
+                  },
+                });
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#121827] hover:bg-rose-950/50 border border-slate-700 hover:border-rose-700 text-rose-300 rounded-lg"
             >
@@ -236,7 +251,19 @@ export function CodeEditorStudio({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onDeleteFile(f.id);
+                    setConfirmState({
+                      title: `Supprimer « ${f.path} » ?`,
+                      description: 'Ce fichier sera retiré du projet actif.',
+                      confirmLabel: 'Supprimer',
+                      action: async () => {
+                        await onDeleteFile(f.id);
+                        if (selectedFileId === f.id) {
+                          setSelectedFileId('');
+                          setDraftContent('');
+                        }
+                        setFeedback(`Fichier ${f.path} supprimé.`);
+                      },
+                    });
                   }}
                   title="Supprimer le fichier"
                   className="p-1 text-slate-500 hover:text-rose-400 shrink-0"
@@ -270,6 +297,26 @@ export function CodeEditorStudio({
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel}
+        danger
+        loading={confirmBusy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async () => {
+          if (!confirmState) return;
+          setConfirmBusy(true);
+          try {
+            await confirmState.action();
+          } finally {
+            setConfirmBusy(false);
+            setConfirmState(null);
+          }
+        }}
+      />
     </div>
   );
 }

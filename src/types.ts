@@ -1,6 +1,11 @@
 export type WorkspaceView =
   | 'dashboard'
   | 'assistant'
+  | 'autonomous'
+  | 'github-sandbox'
+  | 'projects'
+  | 'hosting'
+  | 'apis'
   | 'history'
   | 'editor'
   | 'branding'
@@ -10,7 +15,7 @@ export type WorkspaceView =
   | 'infrastructure'
   | 'settings';
 
-export type ProjectStatus = 'draft' | 'building' | 'ready' | 'deployed';
+export type ProjectStatus = 'draft' | 'building' | 'ready' | 'deployed' | 'suspended';
 export type IconStyle = 'geometric' | 'monogram' | 'emblem' | 'minimal';
 export type PreferredAiEngine = 'auto' | 'zai' | 'gemini';
 
@@ -57,6 +62,78 @@ export interface ProjectFile {
   path: string;
   language: string;
   content: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ProjectSnapshot {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  version: string;
+  label: string;
+  note: string;
+  kind: 'manual' | 'auto-pre-change' | 'deploy' | 'release';
+  fileCount: number;
+  totalBytes: number;
+  createdAt?: unknown;
+}
+
+export interface SnapshotFile {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  snapshotId: string;
+  path: string;
+  language: string;
+  content: string;
+  createdAt?: unknown;
+}
+
+export interface HostedSite {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  projectName: string;
+  slug: string;
+  url: string;
+  version: string;
+  status: 'active' | 'suspended' | 'error' | 'deploying';
+  fileCount: number;
+  totalBytes: number;
+  lastLatencyMs: number;
+  lastHttpStatus: number;
+  lastCheckedAt?: unknown;
+  lastDeployedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HostingLog {
+  id: string;
+  ownerId: string;
+  siteId: string;
+  projectId: string;
+  level: 'info' | 'success' | 'warn' | 'error';
+  event: 'deploy' | 'redeploy' | 'suspend' | 'reactivate' | 'healthcheck' | 'backup' | 'rollback';
+  message: string;
+  createdAt?: unknown;
+}
+
+export interface ApiConnection {
+  id: string;
+  ownerId: string;
+  name: string;
+  category: 'ai' | 'database' | 'hosting' | 'payment' | 'messaging' | 'analytics' | 'custom';
+  baseUrl: string;
+  envVarName: string;
+  authHeaderType: 'bearer' | 'api-key' | 'none';
+  description: string;
+  enabled: boolean;
+  lastStatus: 'unknown' | 'online' | 'error';
+  lastHttpCode: number;
+  lastLatencyMs: number;
+  lastCheckedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -159,4 +236,14 @@ export interface InfraStatusReport {
     gradle: boolean;
     playwright: boolean;
   };
+}
+
+export interface WorkspaceResourceUsage {
+  workspaceFiles: number;
+  workspaceBytes: number;
+  publishedApps: number;
+  publishedBytes: number;
+  heapUsedMb: number;
+  heapTotalMb: number;
+  uptimeSeconds: number;
 }

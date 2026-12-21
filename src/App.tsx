@@ -6,9 +6,15 @@ import {
   Cloud,
   Code2,
   Copy,
+  Cpu,
   Database,
   ExternalLink,
+  FolderKanban,
+  GitBranch,
+  Globe,
   History,
+  KeyRound,
+  LayoutDashboard,
   Loader2,
   Menu,
   Monitor,
@@ -23,40 +29,67 @@ import {
 import { auth, getAuthHeaders, testConnection } from './lib/firebase.ts';
 import {
   appendConversationMessage,
+  appendHostingLog,
+  createApiConnection,
   createConversation,
+  createProjectSnapshot,
   createStarterProject,
   deleteAllProjectFiles,
+  deleteApiConnection,
   deleteConversation,
+  deleteHostedSite,
+  deleteProjectDoc,
   deleteProjectFile,
+  deleteProjectSnapshot,
   deleteProjectTable,
   ensureUserProfileAndSettings,
+  listApiConnections,
+  listHostedSites,
+  listProjectSnapshots,
   listUserProjects,
   loadConversationMessages,
+  loadHostingLogs,
   loadProjectWorkspace,
+  loadSnapshotFiles,
   recordOperationLog,
   renameConversation,
   saveProjectBranding,
+  updateApiConnection,
+  updateApiConnectionHealth,
+  updateHostedSiteHealth,
+  updateHostedSiteStatus,
   updateProjectMeta,
   updateProjectStatus,
   updateUserSettingsDoc,
+  upsertHostedSite,
   upsertProjectFile,
   upsertProjectTable,
 } from './lib/firestoreService.ts';
 import type {
+  ApiConnection,
   ChatMessage,
   Conversation,
+  HostedSite,
   InfraStatusReport,
   OperationLog,
   Project,
   ProjectBranding,
   ProjectFile,
+  ProjectSnapshot,
   ProjectTable,
   UserProfile,
   UserSettings,
+  WorkspaceResourceUsage,
   WorkspaceView,
 } from './types.ts';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
+import { DashboardView } from './components/DashboardView.tsx';
+import { ProjectManagerView } from './components/ProjectManagerView.tsx';
+import { HostingStudioView } from './components/HostingStudioView.tsx';
+import { ApiManagerView } from './components/ApiManagerView.tsx';
+import { AutonomousEnginePanel } from './components/AutonomousEnginePanel.tsx';
+import { GithubSandboxPanel } from './components/GithubSandboxPanel.tsx';
 import { AssistantWorkspace } from './components/AssistantWorkspace.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 import { CodeEditorStudio } from './components/CodeEditorStudio.tsx';
@@ -67,7 +100,13 @@ import { DeployAndInfra } from './components/DeployAndInfra.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string; icon: typeof Bot }> = [
+  { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'assistant', label: 'Chat IA', icon: Bot },
+  { id: 'autonomous', label: 'Agent Autonome', icon: Cpu },
+  { id: 'github-sandbox', label: 'GitHub Sandbox', icon: GitBranch },
+  { id: 'projects', label: 'Projets & Versions', icon: FolderKanban },
+  { id: 'hosting', label: 'ASSANE Hosting', icon: Globe },
+  { id: 'apis', label: 'Gestionnaire API', icon: KeyRound },
   { id: 'history', label: 'Historique', icon: History },
   { id: 'editor', label: 'Éditeur de code', icon: Code2 },
   { id: 'branding', label: 'Identité & Icônes', icon: Palette },
@@ -94,8 +133,12 @@ function AssaneWorkspaceApp() {
   const [activeConversationId, setActiveConversationId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [operations, setOperations] = useState<OperationLog[]>([]);
+  const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
+  const [hostedSites, setHostedSites] = useState<HostedSite[]>([]);
+  const [apiConnections, setApiConnections] = useState<ApiConnection[]>([]);
+  const [resources, setResources] = useState<WorkspaceResourceUsage | null>(null);
 
-  const [activeView, setActiveView] = useState<WorkspaceView>('assistant');
+  const [activeView, setActiveView] = useState<WorkspaceView>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -124,16 +167,32 @@ function AssaneWorkspaceApp() {
     refreshInfra();
   }, [refreshInfra]);
 
+  const refreshResources = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const resp = await fetch('/api/hosting/resources', { headers });
+      if (resp.ok) {
+        setResources(await resp.json());
+      }
+    } catch {
+      // Ignore transient telemetry fetch errors
+    }
+  }, []);
+
   const loadSelectedProject = useCallback(
     async (uid: string, projectId: string) => {
       setLoadingWorkspace(true);
       try {
-        const ws = await loadProjectWorkspace(uid, projectId);
+        const [ws, snaps] = await Promise.all([
+          loadProjectWorkspace(uid, projectId),
+          listProjectSnapshots(uid, projectId).catch(() => [] as ProjectSnapshot[]),
+        ]);
         setFiles(ws.files);
         setBranding(ws.branding);
         setTables(ws.tables);
         setConversations(ws.conversations);
         setOperations(ws.operations);
+        setSnapshots(snaps);
         const firstConv = ws.conversations[0]?.id || '';
         setActiveConversationId(firstConv);
         if (firstConv) {
@@ -157,7 +216,14 @@ function AssaneWorkspaceApp() {
           const { profile: p, settings: s } = await ensureUserProfileAndSettings(user);
           setProfile(p);
           setSettings(s);
-          const list = await listUserProjects(user.uid);
+          const [list, sites, apis] = await Promise.all([
+            listUserProjects(user.uid),
+            listHostedSites(user.uid).catch(() => [] as HostedSite[]),
+            listApiConnections(user.uid).catch(() => [] as ApiConnection[]),
+          ]);
+          setHostedSites(sites);
+          setApiConnections(apis);
+          refreshResources();
           if (list[0]) {
             setProjects(list);
             setActiveProjectId(list[0].id);
@@ -180,11 +246,14 @@ function AssaneWorkspaceApp() {
         setSettings(null);
         setProjects([]);
         setActiveProjectId('');
+        setHostedSites([]);
+        setApiConnections([]);
+        setSnapshots([]);
       }
       setAuthReady(true);
     });
     return unsub;
-  }, [loadSelectedProject]);
+  }, [loadSelectedProject, refreshResources]);
 
   const handleSelectProject = async (projectId: string) => {
     if (!firebaseUser) return;
@@ -238,6 +307,51 @@ function AssaneWorkspaceApp() {
             : p
         )
       );
+
+      // Persist hosted site record + log + automatic deploy backup snapshot
+      const site = await upsertHostedSite(firebaseUser.uid, {
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        slug: data.slug || activeProject.slug,
+        url: data.webUrl,
+        version: activeProject.apkVersion || '1.0.0',
+        status: 'active',
+        fileCount: data.fileCount || files.length,
+        totalBytes: data.totalBytes || 0,
+        lastLatencyMs: data.latencyMs || 0,
+        lastHttpStatus: data.httpStatus || 200,
+      });
+      setHostedSites((prev) => {
+        const exists = prev.some((s) => s.id === site.id);
+        return exists ? prev.map((s) => (s.id === site.id ? site : s)) : [site, ...prev];
+      });
+      await appendHostingLog(firebaseUser.uid, site.id, activeProject.id, {
+        level: 'success',
+        event: 'deploy',
+        message: `Publié sur ${data.webUrl} (HTTP ${data.httpStatus || 200}, ${data.latencyMs || 0} ms, ${data.fileCount || files.length} fichier(s)).`,
+      }).catch(() => {});
+
+      const snap = await createProjectSnapshot(firebaseUser.uid, activeProject.id, {
+        version: activeProject.apkVersion || '1.0.0',
+        label: `Déploiement ${data.slug || activeProject.slug}`,
+        note: `Publication automatique sur ${data.webUrl}`,
+        kind: 'deploy',
+        files: files.map((f) => ({ path: f.path, language: f.language, content: f.content })),
+      }).catch(() => null);
+      if (snap) {
+        setSnapshots((prev) => [snap, ...prev]);
+      }
+
+      const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+        kind: 'deploy',
+        status: 'success',
+        summary: `Publication en ligne (${data.slug || activeProject.slug})`,
+        logs: `URL: ${data.webUrl}\nHTTP: ${data.httpStatus || 200}\nLatence: ${data.latencyMs || 0} ms`,
+        version: activeProject.apkVersion || '1.0.0',
+      }).catch(() => null);
+      if (op) setOperations((prev) => [op, ...prev]);
+
+      refreshResources();
       setPublishSlugDraft(data.slug || activeProject.slug);
       setEditingPublishSlug(false);
       setPublishResult({ url: data.webUrl, slug: data.slug || activeProject.slug });
@@ -250,6 +364,194 @@ function AssaneWorkspaceApp() {
     } finally {
       setPublishing(false);
     }
+  };
+
+  const handleCreateSnapshot = async (
+    label: string,
+    note = '',
+    version?: string,
+    kind: ProjectSnapshot['kind'] = 'manual'
+  ) => {
+    if (!firebaseUser || !activeProject || files.length === 0) return;
+    const snap = await createProjectSnapshot(firebaseUser.uid, activeProject.id, {
+      version: version || activeProject.apkVersion || '1.0.0',
+      label,
+      note,
+      kind,
+      files: files.map((f) => ({ path: f.path, language: f.language, content: f.content })),
+    });
+    setSnapshots((prev) => [snap, ...prev]);
+    const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+      kind: 'snapshot',
+      status: 'success',
+      summary: `Sauvegarde créée : ${label}`,
+      logs: `${snap.fileCount} fichier(s) sauvegardé(s) (${snap.totalBytes} octets).`,
+      version: snap.version,
+    }).catch(() => null);
+    if (op) setOperations((prev) => [op, ...prev]);
+  };
+
+  const handleRestoreSnapshot = async (snap: ProjectSnapshot) => {
+    if (!firebaseUser || !activeProject) return;
+    // Automatic pre-change backup before overwriting files
+    if (files.length > 0) {
+      const backup = await createProjectSnapshot(firebaseUser.uid, activeProject.id, {
+        version: activeProject.apkVersion || '1.0.0',
+        label: `Auto-backup avant restauration (${snap.label})`,
+        note: 'Sauvegarde de sécurité automatique',
+        kind: 'auto-pre-change',
+        files: files.map((f) => ({ path: f.path, language: f.language, content: f.content })),
+      });
+      setSnapshots((prev) => [backup, ...prev]);
+    }
+
+    const snapFiles = await loadSnapshotFiles(firebaseUser.uid, activeProject.id, snap.id);
+    if (snapFiles.length === 0) return;
+    const restored = await Promise.all(
+      snapFiles.map((sf) =>
+        upsertProjectFile(firebaseUser.uid, activeProject.id, sf.path, sf.language, sf.content)
+      )
+    );
+    setFiles(restored);
+    await updateProjectStatus(activeProject.id, { fileCount: restored.length });
+    setProjects((prev) =>
+      prev.map((p) => (p.id === activeProject.id ? { ...p, fileCount: restored.length } : p))
+    );
+    const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+      kind: 'snapshot',
+      status: 'success',
+      summary: `Restauration : ${snap.label}`,
+      logs: `${restored.length} fichier(s) restauré(s) depuis v${snap.version}.`,
+      version: snap.version,
+    }).catch(() => null);
+    if (op) setOperations((prev) => [op, ...prev]);
+  };
+
+  const handleToggleSiteStatus = async (site: HostedSite) => {
+    if (!firebaseUser) return;
+    const nextStatus = site.status === 'suspended' ? 'active' : 'suspended';
+    const headers = await getAuthHeaders();
+    const resp = await fetch('/api/hosting/status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ slug: site.slug, status: nextStatus }),
+    });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error || 'Impossible de modifier le statut du site.');
+    }
+    await updateHostedSiteStatus(site.id, nextStatus);
+    await updateProjectStatus(site.projectId, {
+      status: nextStatus === 'suspended' ? 'suspended' : 'deployed',
+    }).catch(() => {});
+    setHostedSites((prev) =>
+      prev.map((s) => (s.id === site.id ? { ...s, status: nextStatus } : s))
+    );
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === site.projectId
+          ? { ...p, status: nextStatus === 'suspended' ? 'suspended' : 'deployed' }
+          : p
+      )
+    );
+    await appendHostingLog(firebaseUser.uid, site.id, site.projectId, {
+      level: nextStatus === 'suspended' ? 'warn' : 'success',
+      event: nextStatus === 'suspended' ? 'suspend' : 'reactivate',
+      message:
+        nextStatus === 'suspended'
+          ? `Site ${site.slug} suspendu (page maintenance HTTP 503 activée).`
+          : `Site ${site.slug} réactivé et de nouveau accessible.`,
+    }).catch(() => {});
+  };
+
+  const handleCheckSiteHealth = async (
+    site: HostedSite
+  ): Promise<{ message: string; online: boolean }> => {
+    if (!firebaseUser) return { message: 'Non authentifié.', online: false };
+    const headers = await getAuthHeaders();
+    const resp = await fetch('/api/hosting/health', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ slug: site.slug, externalUrl: site.url }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Erreur contrôle de santé.');
+    const nextStatus: HostedSite['status'] =
+      data.runtimeStatus === 'suspended'
+        ? 'suspended'
+        : data.online
+          ? 'active'
+          : 'error';
+    await updateHostedSiteHealth(site.id, {
+      status: nextStatus,
+      lastLatencyMs: data.latencyMs || 0,
+      lastHttpStatus: data.httpStatus || 0,
+    });
+    setHostedSites((prev) =>
+      prev.map((s) =>
+        s.id === site.id
+          ? {
+              ...s,
+              status: nextStatus,
+              lastLatencyMs: data.latencyMs || 0,
+              lastHttpStatus: data.httpStatus || 0,
+            }
+          : s
+      )
+    );
+    await appendHostingLog(firebaseUser.uid, site.id, site.projectId, {
+      level: data.online || data.runtimeStatus === 'suspended' ? 'info' : 'error',
+      event: 'healthcheck',
+      message: data.message || `HTTP ${data.httpStatus}`,
+    }).catch(() => {});
+    return { message: data.message || `HTTP ${data.httpStatus}`, online: Boolean(data.online) };
+  };
+
+  const handleRunAgentToolForActive = async (
+    tool: 'analyze' | 'test' | 'build' | 'deploy'
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!firebaseUser || !activeProject) return { ok: false, message: 'Aucun projet actif.' };
+    if (tool === 'deploy') {
+      await handleAutoPublish();
+      return { ok: true, message: `Projet « ${activeProject.name} » publié et vérifié.` };
+    }
+    const headers = await getAuthHeaders();
+    const resp = await fetch('/api/agent/tool', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        tool,
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        slug: activeProject.slug,
+        files: files.map((f) => ({ path: f.path, content: f.content })),
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || `Erreur outil ${tool}`);
+    if (tool === 'analyze' && data.report) {
+      const r = data.report;
+      const msg = `${r.fileCount} fichier(s), ${r.totalLines} ligne(s), ${r.warnings.length} alerte(s).`;
+      const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+        kind: 'terminal',
+        status: 'success',
+        summary: 'Analyse projet',
+        logs: `${msg}\n${(r.warnings || []).join('\n')}`.trim(),
+        version: activeProject.apkVersion || '1.0.0',
+      }).catch(() => null);
+      if (op) setOperations((prev) => [op, ...prev]);
+      return { ok: true, message: msg };
+    }
+    const msg = String(data.stdout || data.stderr || (data.ok ? 'Succès.' : 'Échec.')).slice(0, 400);
+    const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+      kind: tool === 'build' ? 'build' : 'test',
+      status: data.ok ? 'success' : 'error',
+      summary: tool === 'build' ? 'Compilation du projet' : 'Test DOM & syntaxe',
+      logs: msg,
+      version: activeProject.apkVersion || '1.0.0',
+    }).catch(() => null);
+    if (op) setOperations((prev) => [op, ...prev]);
+    return { ok: Boolean(data.ok), message: msg };
   };
 
   const handleCopyPublishedUrl = async (url: string) => {
@@ -791,6 +1093,264 @@ function AssaneWorkspaceApp() {
           ) : (
             <>
 
+              {activeView === 'dashboard' && (
+                <DashboardView
+                  projects={projects}
+                  activeProjectId={activeProject?.id || ''}
+                  hostedSites={hostedSites}
+                  operations={operations}
+                  apiConnections={apiConnections}
+                  resources={resources}
+                  onRefreshResources={refreshResources}
+                  onOpenProjectChat={async (pid) => {
+                    if (pid && pid !== activeProject?.id) await handleSelectProject(pid);
+                    setActiveView('assistant');
+                  }}
+                  onOpenProjectManager={async (pid) => {
+                    if (pid && pid !== activeProject?.id) await handleSelectProject(pid);
+                    setActiveView('projects');
+                  }}
+                  onOpenHosting={() => setActiveView('hosting')}
+                  onOpenApis={() => setActiveView('apis')}
+                  onRunQuickTool={async (pid, tool) => {
+                    if (pid !== activeProject?.id) await handleSelectProject(pid);
+                    await handleRunAgentToolForActive(tool);
+                  }}
+                  onPublishProject={async (pid) => {
+                    if (pid !== activeProject?.id) await handleSelectProject(pid);
+                    await handleAutoPublish();
+                  }}
+                  onToggleSiteStatus={handleToggleSiteStatus}
+                />
+              )}
+
+              {activeView === 'projects' && activeProject && (
+                <ProjectManagerView
+                  projects={projects}
+                  activeProject={activeProject}
+                  files={files}
+                  snapshots={snapshots}
+                  operations={operations}
+                  onSelectProject={handleSelectProject}
+                  onCreateProject={async ({ name, description }) => {
+                    const created = await createStarterProject(firebaseUser.uid, {
+                      name,
+                      description,
+                      packagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
+                    });
+                    setProjects((prev) => [created, ...prev]);
+                    setActiveProjectId(created.id);
+                    await loadSelectedProject(firebaseUser.uid, created.id);
+                  }}
+                  onUpdateProjectMeta={async (pid, updates) => {
+                    await updateProjectMeta(pid, updates);
+                    setProjects((prev) =>
+                      prev.map((p) => (p.id === pid ? { ...p, ...updates } : p))
+                    );
+                  }}
+                  onDeleteProject={async (pid) => {
+                    await deleteProjectDoc(pid);
+                    const remaining = projects.filter((p) => p.id !== pid);
+                    setProjects(remaining);
+                    if (activeProject.id === pid && remaining[0]) {
+                      setActiveProjectId(remaining[0].id);
+                      await loadSelectedProject(firebaseUser.uid, remaining[0].id);
+                    }
+                  }}
+                  onOpenEditorFile={() => setActiveView('editor')}
+                  onCreateSnapshot={(label, note, version) =>
+                    handleCreateSnapshot(label, note, version, 'manual')
+                  }
+                  onRestoreSnapshot={handleRestoreSnapshot}
+                  onDeleteSnapshot={async (snapId) => {
+                    await deleteProjectSnapshot(firebaseUser.uid, activeProject.id, snapId);
+                    setSnapshots((prev) => prev.filter((s) => s.id !== snapId));
+                  }}
+                  onRunAgentTool={handleRunAgentToolForActive}
+                />
+              )}
+
+              {activeView === 'hosting' && activeProject && (
+                <HostingStudioView
+                  activeProject={activeProject}
+                  filesCount={files.length}
+                  hostedSites={hostedSites}
+                  snapshots={snapshots}
+                  resources={resources}
+                  onLoadLogs={(siteId) => loadHostingLogs(firebaseUser.uid, siteId)}
+                  onPublishActive={() => handleAutoPublish()}
+                  onRedeploySite={async (site) => {
+                    if (site.projectId !== activeProject.id) {
+                      await handleSelectProject(site.projectId);
+                    }
+                    await handleAutoPublish(site.slug);
+                  }}
+                  onToggleSiteStatus={handleToggleSiteStatus}
+                  onCheckSiteHealth={handleCheckSiteHealth}
+                  onBackupActiveProject={(label) =>
+                    handleCreateSnapshot(label, 'Sauvegarde Hosting', activeProject.apkVersion, 'manual')
+                  }
+                  onRollbackSnapshot={handleRestoreSnapshot}
+                  onDeleteHostedSite={async (site) => {
+                    await deleteHostedSite(firebaseUser.uid, site.id);
+                    setHostedSites((prev) => prev.filter((s) => s.id !== site.id));
+                  }}
+                />
+              )}
+
+              {activeView === 'apis' && (
+                <ApiManagerView
+                  infraStatus={infraStatus}
+                  connections={apiConnections}
+                  onCreateConnection={async (input) => {
+                    const created = await createApiConnection(firebaseUser.uid, input);
+                    setApiConnections((prev) => [created, ...prev]);
+                  }}
+                  onToggleEnabled={async (conn) => {
+                    const next = !conn.enabled;
+                    await updateApiConnection(conn.id, { enabled: next });
+                    setApiConnections((prev) =>
+                      prev.map((c) => (c.id === conn.id ? { ...c, enabled: next } : c))
+                    );
+                  }}
+                  onTestConnection={async (conn) => {
+                    const headers = await getAuthHeaders();
+                    const resp = await fetch('/api/apis/test', {
+                      method: 'POST',
+                      headers,
+                      body: JSON.stringify({
+                        baseUrl: conn.baseUrl,
+                        envVarName: conn.envVarName,
+                        authHeaderType: conn.authHeaderType,
+                      }),
+                    });
+                    const data = await resp.json();
+                    if (!resp.ok) {
+                      await updateApiConnectionHealth(conn.id, {
+                        lastStatus: 'error',
+                        lastHttpCode: 0,
+                        lastLatencyMs: 0,
+                      }).catch(() => {});
+                      setApiConnections((prev) =>
+                        prev.map((c) => (c.id === conn.id ? { ...c, lastStatus: 'error' } : c))
+                      );
+                      throw new Error(data.error || 'Échec test API.');
+                    }
+                    const nextStatus: ApiConnection['lastStatus'] = data.online ? 'online' : 'error';
+                    await updateApiConnectionHealth(conn.id, {
+                      lastStatus: nextStatus,
+                      lastHttpCode: data.status || 0,
+                      lastLatencyMs: data.latencyMs || 0,
+                    });
+                    setApiConnections((prev) =>
+                      prev.map((c) =>
+                        c.id === conn.id
+                          ? {
+                              ...c,
+                              lastStatus: nextStatus,
+                              lastHttpCode: data.status || 0,
+                              lastLatencyMs: data.latencyMs || 0,
+                            }
+                          : c
+                      )
+                    );
+                    return { ok: Boolean(data.online), message: data.message || 'OK' };
+                  }}
+                  onDeleteConnection={async (connId) => {
+                    await deleteApiConnection(connId);
+                    setApiConnections((prev) => prev.filter((c) => c.id !== connId));
+                  }}
+                />
+              )}
+
+              {activeView === 'autonomous' && activeProject && (
+                <AutonomousEnginePanel
+                  project={activeProject}
+                  files={files}
+                  preferredEngine={settings?.preferredAiEngine || 'auto'}
+                  onChangeEngine={async (nextEngine) => {
+                    if (!firebaseUser) return;
+                    setSettings((prev) => (prev ? { ...prev, preferredAiEngine: nextEngine } : prev));
+                    await updateUserSettingsDoc(firebaseUser.uid, {
+                      preferredAiEngine: nextEngine,
+                      defaultPackagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
+                      autoTestOnGenerate: settings?.autoTestOnGenerate ?? true,
+                    }).catch(() => {});
+                  }}
+                  onSyncModifiedFiles={async (modified) => {
+                    if (!firebaseUser || modified.length === 0) return;
+                    const savedBatch = await Promise.all(
+                      modified.map((f) =>
+                        upsertProjectFile(firebaseUser.uid, activeProject.id, f.path, f.language, f.content)
+                      )
+                    );
+                    setFiles((prev) => {
+                      const next = [...prev];
+                      for (const saved of savedBatch) {
+                        const idx = next.findIndex((x) => x.id === saved.id);
+                        if (idx >= 0) next[idx] = saved;
+                        else next.push(saved);
+                      }
+                      return next;
+                    });
+                    await updateProjectStatus(activeProject.id, {
+                      fileCount: Math.max(files.length, savedBatch.length),
+                    }).catch(() => {});
+                  }}
+                  onRecordOperation={async (op) => {
+                    const saved = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+                      ...op,
+                      version: activeProject.apkVersion || '1.0.0',
+                    });
+                    setOperations((prev) => [saved, ...prev]);
+                  }}
+                />
+              )}
+
+              {activeView === 'github-sandbox' && activeProject && (
+                <GithubSandboxPanel
+                  project={activeProject}
+                  files={files}
+                  preferredEngine={settings?.preferredAiEngine || 'auto'}
+                  onChangeEngine={async (nextEngine) => {
+                    if (!firebaseUser) return;
+                    setSettings((prev) => (prev ? { ...prev, preferredAiEngine: nextEngine } : prev));
+                    await updateUserSettingsDoc(firebaseUser.uid, {
+                      preferredAiEngine: nextEngine,
+                      defaultPackagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
+                      autoTestOnGenerate: settings?.autoTestOnGenerate ?? true,
+                    }).catch(() => {});
+                  }}
+                  onSyncModifiedFiles={async (modified) => {
+                    if (!firebaseUser || modified.length === 0) return;
+                    const savedBatch = await Promise.all(
+                      modified.map((f) =>
+                        upsertProjectFile(firebaseUser.uid, activeProject.id, f.path, f.language, f.content)
+                      )
+                    );
+                    setFiles((prev) => {
+                      const next = [...prev];
+                      for (const saved of savedBatch) {
+                        const idx = next.findIndex((x) => x.id === saved.id);
+                        if (idx >= 0) next[idx] = saved;
+                        else next.push(saved);
+                      }
+                      return next;
+                    });
+                    await updateProjectStatus(activeProject.id, {
+                      fileCount: Math.max(files.length, savedBatch.length),
+                    }).catch(() => {});
+                  }}
+                  onRecordOperation={async (op) => {
+                    const saved = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+                      ...op,
+                      version: activeProject.apkVersion || '1.0.0',
+                    });
+                    setOperations((prev) => [saved, ...prev]);
+                  }}
+                />
+              )}
+
               {activeView === 'assistant' && activeProject && (
                 <AssistantWorkspace
                   project={activeProject}
@@ -836,6 +1396,17 @@ function AssaneWorkspaceApp() {
                   onAppendMessage={handleAppendMessage}
                   onApplyOrchestrationResult={handleApplyOrchestrationResult}
                   onRunAutoCheck={handleRunAutoCheck}
+                  onQuickPublish={() => handleAutoPublish()}
+                  onQuickBackup={(label) =>
+                    handleCreateSnapshot(label, 'Sauvegarde manuelle depuis Chat IA', activeProject.apkVersion, 'manual')
+                  }
+                  onRecordToolOperation={async (op) => {
+                    const saved = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+                      ...op,
+                      version: activeProject.apkVersion || '1.0.0',
+                    });
+                    setOperations((prev) => [saved, ...prev]);
+                  }}
                 />
               )}
 

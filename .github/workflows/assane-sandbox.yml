@@ -1,0 +1,212 @@
+name: ASSANE AI Sandbox
+
+on:
+  push:
+    branches:
+      - "assane-sandbox/**"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Type de compilation (auto, web, android)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - web
+          - android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assane-sandbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    name: Détection du projet
+    runs-on: ubuntu-latest
+    outputs:
+      has_web: ${{ steps.scan.outputs.has_web }}
+      has_android: ${{ steps.scan.outputs.has_android }}
+    steps:
+      - name: Récupération du code source
+        uses: actions/checkout@v4
+
+      - name: Détecter Web et Android
+        id: scan
+        shell: bash
+        run: |
+          REQUESTED="${{ inputs.target || 'auto' }}"
+          HAS_WEB="false"
+          HAS_ANDROID="false"
+
+          if [ "$REQUESTED" = "web" ]; then
+            HAS_WEB="true"
+          elif [ "$REQUESTED" = "android" ]; then
+            HAS_ANDROID="true"
+          else
+            if [ -f "package.json" ] || [ -f "index.html" ]; then
+              HAS_WEB="true"
+            fi
+            if [ -f "android/gradlew" ] || [ -f "gradlew" ] || [ -f "capacitor.config.json" ] || [ -f "capacitor.config.ts" ] || [ -f "android/build.gradle" ] || [ -f "android/build.gradle.kts" ]; then
+              HAS_ANDROID="true"
+            fi
+          fi
+
+          echo "has_web=$HAS_WEB" >> "$GITHUB_OUTPUT"
+          echo "has_android=$HAS_ANDROID" >> "$GITHUB_OUTPUT"
+          echo "Target requested=$REQUESTED | has_web=$HAS_WEB | has_android=$HAS_ANDROID"
+
+  web-sandbox:
+    name: Sandbox Web (Install, Lint, Build & Smoke Test)
+    needs: detect
+    if: needs.detect.outputs.has_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Récupération du code source
+        uses: actions/checkout@v4
+
+      - name: Configuration Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installation des dépendances (npm install)
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Vérification statique (npm run lint)
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          HAS_LINT=$(node -e "const p=require('./package.json'); console.log(p.scripts && p.scripts.lint ? 'yes' : 'no');")
+          if [ "$HAS_LINT" = "yes" ]; then
+            echo "Exécution de npm run lint..."
+            npm run lint
+          else
+            echo "Aucun script lint défini dans package.json — étape ignorée."
+          fi
+
+      - name: Compilation de production (npm run build)
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          HAS_BUILD=$(node -e "const p=require('./package.json'); console.log(p.scripts && p.scripts.build ? 'yes' : 'no');")
+          if [ "$HAS_BUILD" = "yes" ]; then
+            echo "Exécution de npm run build..."
+            npm run build
+          else
+            echo "Aucun script build défini dans package.json — vérification directe des fichiers."
+          fi
+
+      - name: Test de démarrage serveur (smoke test)
+        shell: bash
+        run: |
+          SERVE_DIR="."
+          if [ -d "dist" ]; then
+            SERVE_DIR="dist"
+          elif [ -d "build" ]; then
+            SERVE_DIR="build"
+          elif [ -d "public" ] && [ -f "public/index.html" ]; then
+            SERVE_DIR="public"
+          fi
+
+          if [ ! -f "$SERVE_DIR/index.html" ]; then
+            echo "::error::Fichier index.html introuvable dans $SERVE_DIR"
+            exit 1
+          fi
+
+          echo "Démarrage du serveur de test sur $SERVE_DIR..."
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$SERVE_DIR" > /tmp/assane-smoke.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+
+          READY=0
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:4173/ > /tmp/assane-smoke-body.html; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Le serveur de test n'a pas répondu HTTP 200 sur le port 4173."
+            cat /tmp/assane-smoke.log || true
+            exit 1
+          fi
+
+          BYTES=$(wc -c < /tmp/assane-smoke-body.html | tr -d ' ')
+          echo "Smoke test réussi: HTTP 200 ($BYTES octets reçus depuis $SERVE_DIR/index.html)"
+
+      - name: Publication de l'artefact Web
+        uses: actions/upload-artifact@v4
+        with:
+          name: assane-web-dist
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            dist
+            build
+            index.html
+
+  android-sandbox:
+    name: Sandbox Android (Gradle assembleDebug APK)
+    needs: detect
+    if: needs.detect.outputs.has_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Récupération du code source
+        uses: actions/checkout@v4
+
+      - name: Configuration Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configuration Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Synchronisation Capacitor (si applicable)
+        if: hashFiles('capacitor.config.json', 'capacitor.config.ts') != '' && hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          echo "Projet Capacitor détecté — installation et build Web..."
+          npm install --no-audit --no-fund
+          HAS_BUILD=$(node -e "const p=require('./package.json'); console.log(p.scripts && p.scripts.build ? 'yes' : 'no');")
+          if [ "$HAS_BUILD" = "yes" ]; then
+            npm run build
+          fi
+          npx cap sync android || {
+            echo "::error::Échec de npx cap sync android"
+            exit 1
+          }
+
+      - name: Compilation Android APK (./gradlew assembleDebug)
+        shell: bash
+        run: |
+          if [ -f "android/gradlew" ]; then
+            cd android
+          elif [ ! -f "gradlew" ]; then
+            echo "::error::Fichier gradlew introuvable (ni ./gradlew ni android/gradlew)."
+            exit 1
+          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Publication de l'artefact APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: assane-android-apk
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/debug/*.apk

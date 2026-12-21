@@ -34,6 +34,12 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
     }
 
+    function isHostedSiteOwner(siteId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/hostedSites/$(siteId))
+        && get(/databases/$(database)/documents/hostedSites/$(siteId)).data.ownerId == request.auth.uid;
+    }
+
     // Validation Blueprints
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
@@ -73,7 +79,7 @@ service cloud.firestore {
         && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
         && data.description is string && data.description.size() <= 1000
         && data.packageId is string && data.packageId.size() >= 3 && data.packageId.size() <= 120
-        && data.status in ['draft', 'building', 'ready', 'deployed']
+        && data.status in ['draft', 'building', 'ready', 'deployed', 'suspended']
         && (!('webUrl' in data) || (data.webUrl is string && data.webUrl.size() <= 300))
         && (!('apiUrl' in data) || (data.apiUrl is string && data.apiUrl.size() <= 300))
         && (!('apkVersion' in data) || (data.apkVersion is string && data.apkVersion.size() <= 30))
@@ -93,6 +99,96 @@ service cloud.firestore {
         && data.path is string && data.path.size() >= 1 && data.path.size() <= 250
         && data.language is string && data.language.size() >= 1 && data.language.size() <= 30
         && data.content is string && data.content.size() <= 200000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectSnapshot(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'version', 'label', 'note', 'kind', 'fileCount', 'totalBytes', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'version', 'label', 'note', 'kind', 'fileCount', 'totalBytes', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.note is string && data.note.size() <= 500
+        && data.kind in ['manual', 'auto-pre-change', 'deploy', 'release']
+        && data.fileCount is number && data.fileCount >= 0 && data.fileCount <= 2000
+        && data.totalBytes is number && data.totalBytes >= 0 && data.totalBytes <= 50000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSnapshotFile(data, projectId, snapshotId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'snapshotId', 'path', 'language', 'content', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'snapshotId', 'path', 'language', 'content', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && isValidId(data.snapshotId)
+        && data.snapshotId == snapshotId
+        && data.path is string && data.path.size() >= 1 && data.path.size() <= 250
+        && data.language is string && data.language.size() >= 1 && data.language.size() <= 30
+        && data.content is string && data.content.size() <= 200000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHostedSite(data, siteId) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'projectName', 'slug', 'url', 'version', 'status', 'fileCount', 'totalBytes', 'lastLatencyMs', 'lastHttpStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'projectName', 'slug', 'url', 'version', 'status', 'fileCount', 'totalBytes', 'lastLatencyMs', 'lastHttpStatus', 'lastCheckedAt', 'lastDeployedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == siteId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.url is string && data.url.size() <= 300
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+        && data.status in ['active', 'suspended', 'error', 'deploying']
+        && data.fileCount is number && data.fileCount >= 0 && data.fileCount <= 2000
+        && data.totalBytes is number && data.totalBytes >= 0 && data.totalBytes <= 50000000
+        && data.lastLatencyMs is number && data.lastLatencyMs >= 0 && data.lastLatencyMs <= 120000
+        && data.lastHttpStatus is number && data.lastHttpStatus >= 0 && data.lastHttpStatus <= 599
+        && (!('lastCheckedAt' in data) || data.lastCheckedAt is timestamp)
+        && (!('lastDeployedAt' in data) || data.lastDeployedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHostingLog(data, siteId) {
+      return data.keys().hasAll(['ownerId', 'siteId', 'projectId', 'level', 'event', 'message', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'siteId', 'projectId', 'level', 'event', 'message', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.siteId)
+        && data.siteId == siteId
+        && isValidId(data.projectId)
+        && data.level in ['info', 'success', 'warn', 'error']
+        && data.event in ['deploy', 'redeploy', 'suspend', 'reactivate', 'healthcheck', 'backup', 'rollback']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApiConnection(data, connectionId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'category', 'baseUrl', 'envVarName', 'authHeaderType', 'description', 'enabled', 'lastStatus', 'lastHttpCode', 'lastLatencyMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'baseUrl', 'envVarName', 'authHeaderType', 'description', 'enabled', 'lastStatus', 'lastHttpCode', 'lastLatencyMs', 'lastCheckedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == connectionId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category in ['ai', 'database', 'hosting', 'payment', 'messaging', 'analytics', 'custom']
+        && data.baseUrl is string && data.baseUrl.size() >= 8 && data.baseUrl.size() <= 250 && data.baseUrl.matches('^https://.+')
+        && data.envVarName is string && data.envVarName.size() <= 64 && data.envVarName.matches('^([A-Z][A-Z0-9_]{1,63})?$')
+        && data.authHeaderType in ['bearer', 'api-key', 'none']
+        && data.description is string && data.description.size() <= 400
+        && data.enabled is bool
+        && data.lastStatus in ['unknown', 'online', 'error']
+        && data.lastHttpCode is number && data.lastHttpCode >= 0 && data.lastHttpCode <= 599
+        && data.lastLatencyMs is number && data.lastLatencyMs >= 0 && data.lastLatencyMs <= 120000
+        && (!('lastCheckedAt' in data) || data.lastCheckedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -226,6 +322,88 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // /hostedSites/{siteId} — ASSANE AI HOSTING sites (owner-isolated)
+    match /hostedSites/{siteId} {
+      allow get: if isSignedIn() && isValidId(siteId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(siteId)
+        && isValidHostedSite(incoming(), siteId)
+        && isProjectOwner(incoming().projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(siteId)
+        && isValidHostedSite(incoming(), siteId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['projectName', 'slug', 'url', 'version', 'status', 'fileCount', 'totalBytes', 'lastLatencyMs', 'lastHttpStatus', 'lastCheckedAt', 'lastDeployedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastLatencyMs', 'lastHttpStatus', 'lastCheckedAt', 'status', 'updatedAt'])
+        );
+      allow delete: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(siteId)
+        && existing().ownerId == request.auth.uid;
+
+      // /hostedSites/{siteId}/logs/{logId}
+      match /logs/{logId} {
+        allow get: if isSignedIn() && isValidId(siteId) && isValidId(logId) && isHostedSiteOwner(siteId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(siteId)
+          && isValidId(logId)
+          && isValidHostingLog(incoming(), siteId)
+          && isHostedSiteOwner(siteId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(siteId)
+          && isValidId(logId)
+          && existing().ownerId == request.auth.uid
+          && isHostedSiteOwner(siteId);
+      }
+    }
+
+    // /apiConnections/{connectionId} — Centralized API metadata registry (owner-isolated, zero secrets)
+    match /apiConnections/{connectionId} {
+      allow get: if isSignedIn() && isValidId(connectionId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(connectionId)
+        && isValidApiConnection(incoming(), connectionId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(connectionId)
+        && isValidApiConnection(incoming(), connectionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'baseUrl', 'envVarName', 'authHeaderType', 'description', 'enabled', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastStatus', 'lastHttpCode', 'lastLatencyMs', 'lastCheckedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+        );
+      allow delete: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(connectionId)
+        && existing().ownerId == request.auth.uid;
+    }
+
     // /projects/{projectId}
     match /projects/{projectId} {
       allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
@@ -284,6 +462,48 @@ service cloud.firestore {
           && isValidId(fileId)
           && existing().ownerId == request.auth.uid
           && isProjectOwner(projectId);
+      }
+
+      // /projects/{projectId}/snapshots/{snapshotId}
+      match /snapshots/{snapshotId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(snapshotId) && isProjectOwner(projectId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(projectId)
+          && isValidId(snapshotId)
+          && isValidProjectSnapshot(incoming(), projectId)
+          && isProjectOwner(projectId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(projectId)
+          && isValidId(snapshotId)
+          && existing().ownerId == request.auth.uid
+          && isProjectOwner(projectId);
+
+        // /projects/{projectId}/snapshots/{snapshotId}/files/{fileId}
+        match /files/{fileId} {
+          allow get: if isSignedIn() && isValidId(projectId) && isValidId(snapshotId) && isValidId(fileId) && isProjectOwner(projectId) && (resource == null || existing().ownerId == request.auth.uid);
+          allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+          allow create: if isSignedIn()
+            && isEmailVerified()
+            && isValidId(projectId)
+            && isValidId(snapshotId)
+            && isValidId(fileId)
+            && isValidSnapshotFile(incoming(), projectId, snapshotId)
+            && isProjectOwner(projectId)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isSignedIn()
+            && isEmailVerified()
+            && isValidId(projectId)
+            && isValidId(snapshotId)
+            && isValidId(fileId)
+            && existing().ownerId == request.auth.uid
+            && isProjectOwner(projectId);
+        }
       }
 
       // /projects/{projectId}/branding/{brandId}
