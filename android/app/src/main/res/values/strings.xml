@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Mon Espace ASSANE</string>
+  <string name="title_activity_main">Mon Espace ASSANE</string>
+  <string name="package_name">com.assaneai.monespaceassane</string>
+  <string name="custom_url_scheme">mon-espace-assane</string>
+</resources>
