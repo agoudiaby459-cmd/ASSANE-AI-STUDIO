@@ -119,7 +119,8 @@ function inferEsbuildLoader(filePath: string): 'ts' | 'tsx' | 'js' | 'jsx' | 'js
 
 export async function compileProjectInWorkspace(
   uid: string,
-  projectId: string
+  projectId: string,
+  projectDirOverride?: string
 ): Promise<{
   exitCode: number;
   stdout: string;
@@ -129,7 +130,9 @@ export async function compileProjectInWorkspace(
   failedFile?: string;
 }> {
   const start = Date.now();
-  const projectDir = resolveProjectDir(uid, projectId);
+  const projectDir = projectDirOverride
+    ? path.resolve(projectDirOverride)
+    : resolveProjectDir(uid, projectId);
   const allFiles = listFilesRecursive(projectDir, projectDir);
   const esbuildBin = getEsbuildBinPath();
   const logs: string[] = [];
@@ -430,7 +433,6 @@ export async function runSafeWorkspaceCommand(
         'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
         'android/app/src/main/res/drawable/ic_launcher_foreground.xml',
         'android/app/src/main/res/drawable/splash.xml',
-        '.github/workflows/build-apk.yml',
         'public/favicon.svg',
         'public/manifest.webmanifest',
       ];
@@ -445,8 +447,8 @@ export async function runSafeWorkspaceCommand(
       const hasJava = await commandExists('java');
       const hasGradle = await commandExists('gradle');
       report.push('');
-      report.push(`Java JDK sur ce conteneur : ${hasJava ? 'Disponible' : 'Non installé (GitHub Actions Cloud prêt)'}`);
-      report.push(`Gradle sur ce conteneur : ${hasGradle ? 'Disponible' : 'Workflow .github/workflows/build-apk.yml prêt'}`);
+      report.push(`Java JDK sur ce conteneur : ${hasJava ? 'Disponible' : 'Non installé'}`);
+      report.push(`Gradle sur ce conteneur : ${hasGradle ? 'Disponible' : 'Non installé (export ZIP Capacitor prêt)'}`);
       return {
         exitCode: missing > 0 ? 1 : 0,
         stdout: report.join('\n'),
@@ -660,10 +662,18 @@ export async function publishWorkspaceWebApp(
   }
 
   const rootIndex = path.join(targetDir, 'index.html');
+  const distIndex = path.join(targetDir, 'dist', 'index.html');
   const previewIndex = path.join(targetDir, 'preview', 'index.html');
-  if (fs.existsSync(previewIndex)) {
-    fs.copyFileSync(previewIndex, rootIndex);
-  } else if (!fs.existsSync(rootIndex)) {
+  const hasUsableDist =
+    fs.existsSync(distIndex) &&
+    !/\/src\/main\.(?:tsx|jsx|ts|js)/i.test(fs.readFileSync(distIndex, 'utf-8'));
+
+  if (!hasUsableDist && fs.existsSync(previewIndex)) {
+    const previewContent = fs.readFileSync(previewIndex, 'utf-8');
+    if (previewContent.trim() && !/\/src\/main\.(?:tsx|jsx|ts|js)/i.test(previewContent)) {
+      fs.copyFileSync(previewIndex, rootIndex);
+    }
+  } else if (!hasUsableDist && !fs.existsSync(rootIndex)) {
     const escapedTitle = projectName.replace(/[<>&"]/g, '');
     const fileListHtml = files
       .map((f) => `<li><code>${f.path.replace(/[<>&"]/g, '')}</code></li>`)
@@ -694,6 +704,51 @@ export async function publishWorkspaceWebApp(
   return { slug: safeSlug, fileCount: written, supabaseSynced };
 }
 
+const PUBLISHED_ASSET_EXTENSIONS = new Set([
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.jsx',
+  '.css',
+  '.map',
+  '.json',
+  '.webmanifest',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.mp4',
+  '.webm',
+  '.mp3',
+  '.pdf',
+  '.txt',
+  '.xml',
+]);
+
+function isUsablePublishedHtml(filePath: string): boolean {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return Boolean(
+      raw.trim() &&
+        !/<script\b[^>]*\bsrc\s*=\s*["'](?:\.?\/)?src\/main\.(?:tsx|jsx|ts|js)(?:\?[^"']*)?["']/i.test(
+          raw
+        ) &&
+        !/\/@vite\/client/i.test(raw)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function resolvePublishedFilePath(slug: string, relPath = 'index.html'): string | null {
   const safeSlug = sanitizeSlug(slug);
   const baseDir = path.resolve(PUBLISHED_ROOT, safeSlug);
@@ -704,13 +759,47 @@ export function resolvePublishedFilePath(slug: string, relPath = 'index.html'): 
   if (cleaned.includes('..') || path.isAbsolute(cleaned)) {
     return null;
   }
+
+  const distDir = path.resolve(baseDir, 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const previewIndex = path.join(baseDir, 'preview', 'index.html');
+  const rootIndex = path.join(baseDir, 'index.html');
+  const preferDist = fs.existsSync(distIndex) && isUsablePublishedHtml(distIndex);
+
+  if (cleaned === 'index.html') {
+    if (preferDist) return distIndex;
+    if (fs.existsSync(previewIndex) && isUsablePublishedHtml(previewIndex)) return previewIndex;
+    if (fs.existsSync(rootIndex)) return rootIndex;
+    return null;
+  }
+
+  // Prefer built dist assets when dist/index.html is active
+  if (preferDist) {
+    const distTarget = path.resolve(distDir, cleaned);
+    if (
+      distTarget.startsWith(distDir + path.sep) &&
+      fs.existsSync(distTarget) &&
+      fs.statSync(distTarget).isFile()
+    ) {
+      return distTarget;
+    }
+  }
+
   const target = path.resolve(baseDir, cleaned);
-  if (!target.startsWith(baseDir + path.sep) && target !== path.join(baseDir, 'index.html')) {
+  if (!target.startsWith(baseDir + path.sep)) {
     return null;
   }
   if (fs.existsSync(target) && fs.statSync(target).isFile()) {
     return target;
   }
-  const fallback = path.join(baseDir, 'index.html');
-  return fs.existsSync(fallback) ? fallback : null;
+
+  // Never serve index.html as a fallback for missing static assets
+  const ext = path.extname(cleaned.split('?')[0]).toLowerCase();
+  if (ext && PUBLISHED_ASSET_EXTENSIONS.has(ext)) {
+    return null;
+  }
+
+  if (preferDist) return distIndex;
+  if (fs.existsSync(previewIndex) && isUsablePublishedHtml(previewIndex)) return previewIndex;
+  return fs.existsSync(rootIndex) ? rootIndex : null;
 }

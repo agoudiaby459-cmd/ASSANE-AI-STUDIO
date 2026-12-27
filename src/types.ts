@@ -1,11 +1,11 @@
 export type WorkspaceView =
   | 'dashboard'
   | 'assistant'
-  | 'autonomous'
-  | 'github-sandbox'
   | 'projects'
   | 'hosting'
   | 'apis'
+  | 'multimedia'
+  | 'education'
   | 'history'
   | 'editor'
   | 'branding'
@@ -208,6 +208,43 @@ export interface OperationLog {
   updatedAt?: unknown;
 }
 
+export interface CollaborativeMissionTaskDoc {
+  id: string;
+  role: string;
+  label: string;
+  description: string;
+  readOnly: boolean;
+  dependsOn: string[];
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | 'cancelled';
+  summary?: string;
+  error?: string;
+  blockedBy?: string[];
+  durationMs?: number;
+}
+
+export interface CollaborativeMissionDoc {
+  missionId: string;
+  ownerId: string;
+  projectId: string;
+  userRequest: string;
+  status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+  summary: string;
+  detectedStack: string[];
+  installedRuntimes: string[];
+  missingRuntimes: string[];
+  playwrightAvailable: boolean;
+  tasks: CollaborativeMissionTaskDoc[];
+  failedTasks: string[];
+  blockedTasks: string[];
+  executedChecks: string[];
+  untestedOrBlocked: string[];
+  repairAttempts: number;
+  totalDurationMs: number;
+  resumedFrom?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface InfraStatusReport {
   timestamp: string;
   backend: {
@@ -235,7 +272,59 @@ export interface InfraStatusReport {
     java: boolean;
     gradle: boolean;
     playwright: boolean;
+    chromium?: boolean;
   };
+  browser?: {
+    available: boolean;
+    packageInstalled: boolean;
+    executablePath: string | null;
+    browsersPath: string | null;
+    error?: string;
+  };
+  providers?: Array<{
+    id: string;
+    label: string;
+    requiredEnvVars: string[];
+    configured: boolean;
+    adapterStatus: 'integrated' | 'extensible_slot';
+    defaultModel: string;
+    taskStrengths: string[];
+    fallbackEligible: boolean;
+    verifiedLive: boolean | null;
+    lastVerifiedAt: string | null;
+    lastError: string | null;
+  }>;
+  containerLimitations?: string[];
+  runtimes?: {
+    checkedAt: string;
+    tools: Record<string, { name: string; available: boolean; version: string; path: string }>;
+    availableList: string[];
+    missingList: string[];
+  };
+}
+
+export type IntegrationSecretKey =
+  | 'GITHUB_TOKEN'
+  | 'CLOUDFLARE_API_TOKEN'
+  | 'CLOUDFLARE_ACCOUNT_ID';
+
+export interface IntegrationFieldStatus {
+  key: IntegrationSecretKey;
+  configured: boolean;
+  source: 'env' | 'saved' | 'none';
+  maskedHint: string;
+}
+
+export interface IntegrationsStatusPayload {
+  github: {
+    configured: boolean;
+    fields: Record<'GITHUB_TOKEN', IntegrationFieldStatus>;
+  };
+  cloudflare: {
+    configured: boolean;
+    fields: Record<'CLOUDFLARE_API_TOKEN' | 'CLOUDFLARE_ACCOUNT_ID', IntegrationFieldStatus>;
+  };
+  note: string;
 }
 
 export interface WorkspaceResourceUsage {

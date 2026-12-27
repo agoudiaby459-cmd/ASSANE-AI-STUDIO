@@ -96,4 +96,18 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expected: 'PERMISSION_DENIED',
     rationale: 'Messages are immutable append-only records',
   },
+  {
+    id: 'DD-13',
+    collectionPath: 'projects/proj_1/missions/mission_1',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    rationale: 'Shadow field or oversized tasks array (>30) rejected by isValidCollaborativeMission()',
+  },
+  {
+    id: 'DD-14',
+    collectionPath: 'projects/proj_1/missions/mission_1',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    rationale: 'Completed/failed/partial mission locked by existing().status == running terminal gate',
+  },
 ];

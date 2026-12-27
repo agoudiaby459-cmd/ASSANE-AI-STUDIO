@@ -27,6 +27,7 @@ import {
 } from './runner.ts';
 import { checkHostedSiteHealth } from './hosting.ts';
 import { compileProjectInWorkspace } from './workspace.ts';
+import { sanitizeForModelContext, validateEssentialFileWrite } from './contextSanitizer.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -138,8 +139,14 @@ export async function inspectFiles(root: string, directory = '.'): Promise<strin
 
 export async function readProjectFile(root: string, filename: string): Promise<string> {
   const target = safePath(root, filename);
+  const stat = await fs.stat(target);
   const content = await fs.readFile(target, 'utf8');
-  return redactSecrets(content);
+  const redacted = redactSecrets(content);
+  const sanitized = sanitizeForModelContext(redacted, 24_000);
+  if (sanitized.truncated) {
+    return `[Fichier ${filename} : ${stat.size} octets, tronqué/nettoyé pour le contexte (${sanitized.redactedBlobs} bloc(s) base64 masqué(s)). Utilisez grep/head/tail pour inspecter une zone précise.]\n${sanitized.text}`;
+  }
+  return sanitized.text;
 }
 
 export async function writeProjectFile(
@@ -147,10 +154,15 @@ export async function writeProjectFile(
   filename: string,
   content: string
 ): Promise<string> {
+  const validation = validateEssentialFileWrite(filename, content);
+  if (!validation.ok) {
+    throw new Error(validation.reason || `Écriture refusée dans ${filename}`);
+  }
   const target = safePath(root, filename);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, content, 'utf8');
-  return `Fichier enregistré : ${filename}`;
+  const warnNote = validation.warnings.length > 0 ? ` (${validation.warnings.join(' ')})` : '';
+  return `Fichier enregistré : ${filename}${warnNote}`;
 }
 
 export async function searchInProjectFiles(

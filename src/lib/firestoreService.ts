@@ -13,9 +13,15 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
+import {
+  inferStarterFileLanguage,
+  STARTER_TEMPLATE_FILES,
+} from './starterTemplate.ts';
 import type {
   ApiConnection,
   ChatMessage,
+  CollaborativeMissionDoc,
+  CollaborativeMissionTaskDoc,
   Conversation,
   HostedSite,
   HostingLog,
@@ -50,6 +56,23 @@ export function slugifyName(name: string): string {
 
 export function filePathToId(filePath: string): string {
   return filePath.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function truncateUtf8Bytes(raw: string, maxBytes: number): string {
+  const input = typeof raw === 'string' ? raw : String(raw || '');
+  if (!input || maxBytes <= 0) return '';
+  if (utf8Encoder.encode(input).length <= maxBytes) return input;
+  let bytes = 0;
+  let out = '';
+  for (const ch of input) {
+    const chBytes = utf8Encoder.encode(ch).length;
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out;
 }
 
 export async function ensureUserProfileAndSettings(user: User): Promise<{
@@ -161,6 +184,7 @@ export async function createStarterProject(
 
   const starterSvg = buildClientDefaultLogoSvg(input.name, '#6366F1', '#3B82F6', '#0B0F19', 'geometric');
 
+  const starterEntries = Object.entries(STARTER_TEMPLATE_FILES);
   const projectDoc: Project = {
     id: projectId,
     ownerId: uid,
@@ -170,7 +194,7 @@ export async function createStarterProject(
     packageId,
     status: 'draft',
     apkVersion: '1.0.0',
-    fileCount: 0,
+    fileCount: starterEntries.length,
     tableCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -183,7 +207,7 @@ export async function createStarterProject(
       ownerId: uid,
       projectId,
       appName: input.name.slice(0, 80),
-      tagline: (input.description || 'Application Web & Android').slice(0, 140),
+      tagline: (input.description || 'Application Web').slice(0, 140),
       primaryColor: '#6366F1',
       secondaryColor: '#3B82F6',
       backgroundColor: '#0B0F19',
@@ -194,6 +218,22 @@ export async function createStarterProject(
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, 'projects', projectId, 'branding', 'main'), brandingDoc);
+
+    // Seed all essential Starter Template files (index.html, src/main.tsx, src/App.tsx, src/index.css, package.json, configs)
+    await Promise.all(
+      starterEntries.map(([filePath, content]) => {
+        const fileDocId = makeSafeId('file');
+        return setDoc(doc(db, 'projects', projectId, 'files', fileDocId), {
+          ownerId: uid,
+          projectId,
+          path: filePath,
+          language: inferStarterFileLanguage(filePath),
+          content,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      })
+    );
 
     const convId = makeSafeId('conv');
     await setDoc(doc(db, 'projects', projectId, 'conversations', convId), {
@@ -356,9 +396,9 @@ export async function upsertProjectFile(
   language: string,
   content: string
 ): Promise<ProjectFile> {
-  const safePath = (filePath || 'untitled.txt').trim().slice(0, 250) || 'untitled.txt';
-  const safeLanguage = (language || 'txt').trim().slice(0, 30) || 'txt';
-  const safeContent = typeof content === 'string' ? content.slice(0, 200000) : '';
+  const safePath = truncateUtf8Bytes((filePath || 'untitled.txt').trim(), 240) || 'untitled.txt';
+  const safeLanguage = truncateUtf8Bytes((language || 'txt').trim(), 30) || 'txt';
+  const safeContent = typeof content === 'string' ? truncateUtf8Bytes(content, 195000) : '';
   const fileId = filePathToId(safePath) || makeSafeId('file');
   const ref = doc(db, 'projects', projectId, 'files', fileId);
   try {
@@ -601,8 +641,8 @@ export async function appendConversationMessage(
       projectId,
       conversationId,
       role: message.role,
-      agent: message.agent.slice(0, 50),
-      content: (message.content || 'Réponse ASSANE AI').slice(0, 100000),
+      agent: truncateUtf8Bytes((message.agent || 'ASSANE AI').trim(), 50) || 'ASSANE AI',
+      content: truncateUtf8Bytes(message.content || 'Réponse ASSANE AI', 95000) || 'Réponse ASSANE AI',
       artifactsCount: Math.max(0, Math.min(2000, message.artifactsCount)),
       createdAt: serverTimestamp(),
     });
@@ -616,6 +656,9 @@ export async function appendConversationMessage(
   }
 }
 
+const VALID_OP_KINDS = new Set(['build', 'test', 'deploy', 'apk', 'terminal', 'snapshot']);
+const VALID_OP_STATUSES = new Set(['running', 'success', 'error', 'blocked']);
+
 export async function recordOperationLog(
   uid: string,
   projectId: string,
@@ -623,15 +666,20 @@ export async function recordOperationLog(
 ): Promise<OperationLog> {
   const opId = makeSafeId('op');
   const ref = doc(db, 'projects', projectId, 'operations', opId);
+  const safeKind = VALID_OP_KINDS.has(op.kind) ? op.kind : 'terminal';
+  const safeStatus = VALID_OP_STATUSES.has(op.status) ? op.status : 'success';
+  const safeSummary = truncateUtf8Bytes((op.summary || 'Opération ASSANE AI').trim(), 280) || 'Opération ASSANE AI';
+  const safeLogs = truncateUtf8Bytes(typeof op.logs === 'string' ? op.logs : String(op.logs || ''), 95000);
+  const safeVersion = truncateUtf8Bytes(String(op.version || '1.0.0').trim(), 40) || '1.0.0';
   try {
     await setDoc(ref, {
       ownerId: uid,
       projectId,
-      kind: op.kind,
-      status: op.status,
-      summary: op.summary.slice(0, 300),
-      logs: op.logs.slice(0, 100000),
-      version: op.version.slice(0, 40),
+      kind: safeKind,
+      status: safeStatus,
+      summary: safeSummary,
+      logs: safeLogs,
+      version: safeVersion,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -639,6 +687,128 @@ export async function recordOperationLog(
     return { id: snap.id, ...(snap.data() as Omit<OperationLog, 'id'>) };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+// ---------- Collaborative Multi-Agent Missions ----------
+
+const VALID_MISSION_STATUSES = new Set([
+  'running',
+  'completed',
+  'partial',
+  'failed',
+  'cancelled',
+]);
+
+function sanitizeMissionId(raw: string): string {
+  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return cleaned || makeSafeId('mission');
+}
+
+function sanitizeStringArray(items: unknown[], maxLen: number, maxItemChars = 240): string[] {
+  const out: string[] = [];
+  for (const item of items.slice(0, maxLen)) {
+    const s = truncateUtf8Bytes(String(item || '').trim(), maxItemChars);
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+export async function saveCollaborativeMissionDoc(
+  uid: string,
+  projectId: string,
+  mission: {
+    missionId: string;
+    userRequest: string;
+    status: CollaborativeMissionDoc['status'];
+    summary: string;
+    detectedStack?: string[];
+    installedRuntimes?: string[];
+    missingRuntimes?: string[];
+    playwrightAvailable?: boolean;
+    tasks?: CollaborativeMissionTaskDoc[];
+    failedTasks?: string[];
+    blockedTasks?: string[];
+    executedChecks?: string[];
+    untestedOrBlocked?: string[];
+    repairAttempts?: number;
+    totalDurationMs?: number;
+    resumedFrom?: string;
+  }
+): Promise<CollaborativeMissionDoc> {
+  const safeMissionId = sanitizeMissionId(mission.missionId);
+  const ref = doc(db, 'projects', projectId, 'missions', safeMissionId);
+  const safeStatus = VALID_MISSION_STATUSES.has(mission.status) ? mission.status : 'failed';
+  const safeTasks: CollaborativeMissionTaskDoc[] = (mission.tasks || []).slice(0, 30).map((t) => ({
+    id: sanitizeMissionId(t.id || 'task'),
+    role: truncateUtf8Bytes(String(t.role || 'agent'), 40),
+    label: truncateUtf8Bytes(String(t.label || t.role || 'Tâche'), 120),
+    description: truncateUtf8Bytes(String(t.description || ''), 300),
+    readOnly: Boolean(t.readOnly),
+    dependsOn: sanitizeStringArray(t.dependsOn || [], 12, 80),
+    status: (['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'].includes(t.status)
+      ? t.status
+      : 'failed') as CollaborativeMissionTaskDoc['status'],
+    ...(t.summary ? { summary: truncateUtf8Bytes(String(t.summary), 400) } : {}),
+    ...(t.error ? { error: truncateUtf8Bytes(String(t.error), 400) } : {}),
+    ...(Array.isArray(t.blockedBy) && t.blockedBy.length > 0
+      ? { blockedBy: sanitizeStringArray(t.blockedBy, 12, 80) }
+      : {}),
+    ...(typeof t.durationMs === 'number' && Number.isFinite(t.durationMs)
+      ? { durationMs: Math.max(0, Math.min(600000, Math.round(t.durationMs))) }
+      : {}),
+  }));
+
+  const payload: Record<string, unknown> = {
+    missionId: safeMissionId,
+    ownerId: uid,
+    projectId,
+    userRequest: truncateUtf8Bytes((mission.userRequest || 'Mission collaborative').trim(), 3800) || 'Mission collaborative',
+    status: safeStatus,
+    summary: truncateUtf8Bytes(String(mission.summary || ''), 1400),
+    detectedStack: sanitizeStringArray(mission.detectedStack || [], 20, 80),
+    installedRuntimes: sanitizeStringArray(mission.installedRuntimes || [], 30, 60),
+    missingRuntimes: sanitizeStringArray(mission.missingRuntimes || [], 30, 60),
+    playwrightAvailable: Boolean(mission.playwrightAvailable),
+    tasks: safeTasks,
+    failedTasks: sanitizeStringArray(mission.failedTasks || [], 30, 100),
+    blockedTasks: sanitizeStringArray(mission.blockedTasks || [], 30, 100),
+    executedChecks: sanitizeStringArray(mission.executedChecks || [], 40, 220),
+    untestedOrBlocked: sanitizeStringArray(mission.untestedOrBlocked || [], 40, 220),
+    repairAttempts: Math.max(0, Math.min(10, Math.round(Number(mission.repairAttempts || 0)))),
+    totalDurationMs: Math.max(0, Math.min(600000, Math.round(Number(mission.totalDurationMs || 0)))),
+    ...(mission.resumedFrom ? { resumedFrom: sanitizeMissionId(mission.resumedFrom) } : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+    const snap = await getDoc(ref);
+    return snap.data() as CollaborativeMissionDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function listCollaborativeMissionDocs(
+  uid: string,
+  projectId: string,
+  maxItems = 15
+): Promise<CollaborativeMissionDoc[]> {
+  const path = `projects/${projectId}/missions`;
+  try {
+    const q = query(
+      collection(db, 'projects', projectId, 'missions'),
+      where('ownerId', '==', uid),
+      limit(Math.max(1, Math.min(50, maxItems)))
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as CollaborativeMissionDoc)
+      .sort((a, b) => getTimestampMillis(b.updatedAt) - getTimestampMillis(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 

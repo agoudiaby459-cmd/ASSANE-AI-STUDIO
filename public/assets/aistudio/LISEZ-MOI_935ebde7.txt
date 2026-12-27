@@ -1,0 +1,23 @@
+ASSANE AI STUDIO — DOSSIER D'INTEGRATION
+
+Ce dossier contient les fichiers de l'ajout multi-agents collaboratif et du navigateur Playwright.
+Il ne remplace pas ton application existante.
+
+STRUCTURE
+- package.json : dépendance Playwright et scripts de test
+- server.ts : routes API et branchements du moteur collaboratif / navigateur
+- server/ : modules serveur à placer dans le dossier server/ existant
+- tests/ : test du planificateur collaboratif
+- docs/ : documentation et prompt destiné à Google AI Studio
+
+INTEGRATION
+1. Fais une copie de sauvegarde de ton projet.
+2. Copie les fichiers en conservant exactement les mêmes chemins dans ton projet existant.
+3. Compare package.json avant de fusionner : conserve les autres dépendances et scripts de ton application.
+4. Installe les dépendances du projet, puis installe les navigateurs Playwright selon l'environnement serveur.
+5. Vérifie les variables d'environnement et les règles d'authentification avant d'exposer les routes.
+6. Lance les tests et vérifie l'application dans un environnement de développement avant toute mise en production.
+
+IMPORTANT
+Le dossier fournit le code d'intégration, mais ne prouve pas que le navigateur Chromium et tous les parcours de bout en bout ont été testés dans ton environnement.
+Ne remplace pas ton terminal, Firebase, Cloudflare ni le reste de ton application.

@@ -3,6 +3,13 @@ import { promisify } from 'util';
 import net from 'net';
 import { getConfiguredFirebaseProjectId } from './auth.ts';
 import { getAiEngineStatus } from './ai.ts';
+import { getAiProvidersStatus, type AiProviderStatus } from './aiProviders.ts';
+import {
+  resolveCloudflareCredentials,
+  resolveGithubToken,
+} from './integrationsStore.ts';
+import { detectInstalledRuntimes, type InstalledRuntimesReport } from './multiRuntime.ts';
+import { getPlaywrightAvailability, type PlaywrightAvailability } from './playwrightBrowser.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -42,33 +49,42 @@ export interface InfraStatusReport {
     java: boolean;
     gradle: boolean;
     playwright: boolean;
+    chromium: boolean;
   };
+  browser?: PlaywrightAvailability;
+  providers?: AiProviderStatus[];
+  containerLimitations?: string[];
+  runtimes?: InstalledRuntimesReport;
 }
 
-export async function getInfraStatusReport(): Promise<InfraStatusReport> {
+export async function getInfraStatusReport(uid?: string): Promise<InfraStatusReport> {
   const aiStatus = getAiEngineStatus('auto');
+  const providers = getAiProvidersStatus(uid);
   const firebaseProjectId = getConfiguredFirebaseProjectId();
 
-  const [docker, java, gradle, playwright] = await Promise.all([
+  const [docker, java, gradle, pwAvail, runtimes] = await Promise.all([
     probeBinary('docker'),
     probeBinary('java'),
     probeBinary('gradle'),
-    probeBinary('playwright'),
+    getPlaywrightAvailability(),
+    detectInstalledRuntimes(),
   ]);
 
   const supabaseMissing: string[] = [];
   if (!process.env.SUPABASE_URL?.trim()) supabaseMissing.push('SUPABASE_URL');
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) supabaseMissing.push('SUPABASE_SERVICE_ROLE_KEY');
 
+  const cfCreds = resolveCloudflareCredentials(uid);
   const cloudflareMissing: string[] = [];
-  if (!process.env.CLOUDFLARE_API_TOKEN?.trim()) cloudflareMissing.push('CLOUDFLARE_API_TOKEN');
-  if (!process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) cloudflareMissing.push('CLOUDFLARE_ACCOUNT_ID');
+  if (!cfCreds.token) cloudflareMissing.push('CLOUDFLARE_API_TOKEN');
+  if (!cfCreds.accountId) cloudflareMissing.push('CLOUDFLARE_ACCOUNT_ID');
 
   const gcpMissing: string[] = [];
   if (!process.env.GCP_PROJECT_ID?.trim()) gcpMissing.push('GCP_PROJECT_ID');
 
+  const ghToken = resolveGithubToken(uid);
   const githubMissing: string[] = [];
-  if (!process.env.GITHUB_TOKEN?.trim()) githubMissing.push('GITHUB_TOKEN');
+  if (!ghToken) githubMissing.push('GITHUB_TOKEN');
 
   return {
     timestamp: new Date().toISOString(),
@@ -108,8 +124,25 @@ export async function getInfraStatusReport(): Promise<InfraStatusReport> {
       docker,
       java,
       gradle,
-      playwright,
+      playwright: pwAvail.packageInstalled,
+      chromium: pwAvail.available,
     },
+    browser: pwAvail,
+    providers,
+    containerLimitations: [
+      ...(docker
+        ? []
+        : [
+            'Docker Engine absent ou non autorisé dans ce conteneur Cloud Run/gVisor : ASSANE exécute les projets dans un workspace isolé sans Docker (shell: false, limites mémoire/timeout).',
+          ]),
+      ...(pwAvail.available
+        ? []
+        : ['Chromium Playwright absent : installez Chromium pour activer les audits navigateur réels.']),
+      ...(aiStatus.zaiConfigured
+        ? []
+        : ['Moteur secondaire ASSANE Flash non activé : bascule automatique sur ASSANE Core si disponible.']),
+    ],
+    runtimes,
   };
 }
 
@@ -223,19 +256,18 @@ export async function testSupabaseConnection(): Promise<{
   };
 }
 
-export async function verifyCloudflarePagesAccount(): Promise<{
+export async function verifyCloudflarePagesAccount(uid?: string): Promise<{
   configured: boolean;
   connected: boolean;
   projectsCount?: number;
   message: string;
 }> {
-  const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const { token, accountId } = resolveCloudflareCredentials(uid);
   if (!token || !accountId) {
     return {
       configured: false,
       connected: false,
-      message: 'ASSANE Edge Web Hosting non configuré côté serveur.',
+      message: 'Cloudflare Pages non configuré (renseignez CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID dans Paramètres > API / Secrets).',
     };
   }
   const resp = await fetch(
@@ -244,49 +276,57 @@ export async function verifyCloudflarePagesAccount(): Promise<{
       headers: {
         Authorization: `Bearer ${token}`,
       },
+      signal: AbortSignal.timeout(12_000),
     }
   );
-  const data = (await resp.json()) as { success?: boolean; result?: unknown[]; errors?: Array<{ message: string }> };
+  const data = (await resp.json().catch(() => ({}))) as {
+    success?: boolean;
+    result?: unknown[];
+    errors?: Array<{ message: string }>;
+  };
   if (!resp.ok || !data.success) {
     return {
       configured: true,
       connected: false,
-      message: data.errors?.[0]?.message || `Erreur hébergement Web HTTP ${resp.status}`,
+      message: data.errors?.[0]?.message || `Erreur Cloudflare Pages HTTP ${resp.status}.`,
     };
   }
+  const count = Array.isArray(data.result) ? data.result.length : 0;
   return {
     configured: true,
     connected: true,
-    projectsCount: Array.isArray(data.result) ? data.result.length : 0,
-    message: `ASSANE Edge Web Hosting connecté (${Array.isArray(data.result) ? data.result.length : 0} projet(s)).`,
+    projectsCount: count,
+    message: `Cloudflare Pages connecté (${count} projet(s)).`,
   };
 }
 
-export async function verifyGithubAccount(): Promise<{
+export async function verifyGithubAccount(uid?: string): Promise<{
   configured: boolean;
   connected: boolean;
   login?: string;
   message: string;
 }> {
-  const token = process.env.GITHUB_TOKEN?.trim();
+  const token = resolveGithubToken(uid);
   if (!token) {
     return {
       configured: false,
       connected: false,
-      message: 'ASSANE Code Sync non configuré côté serveur.',
+      message: 'GitHub non configuré (renseignez GITHUB_TOKEN dans Paramètres > API / Secrets).',
     };
   }
   const resp = await fetch('https://api.github.com/user', {
     headers: {
       Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
       'User-Agent': 'ASSANE-AI',
     },
+    signal: AbortSignal.timeout(12_000),
   });
   if (!resp.ok) {
     return {
       configured: true,
       connected: false,
-      message: `Erreur ASSANE Code Sync HTTP ${resp.status}.`,
+      message: `Erreur GitHub HTTP ${resp.status} — vérifiez la validité et les droits repo du token.`,
     };
   }
   const user = (await resp.json()) as { login?: string };
@@ -294,6 +334,6 @@ export async function verifyGithubAccount(): Promise<{
     configured: true,
     connected: true,
     login: user.login,
-    message: `ASSANE Code Sync connecté (@${user.login || 'compte'}).`,
+    message: `GitHub connecté (@${user.login || 'compte'}).`,
   };
 }

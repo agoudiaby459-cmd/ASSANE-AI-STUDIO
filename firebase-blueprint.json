@@ -243,6 +243,34 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "preferredAiEngine", "defaultPackagePrefix", "autoTestOnGenerate", "createdAt", "updatedAt"]
+    },
+    "CollaborativeMission": {
+      "title": "CollaborativeMission",
+      "description": "Persisted multi-agent collaborative mission record for recovery and audit history",
+      "type": "object",
+      "properties": {
+        "missionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userRequest": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["running", "completed", "partial", "failed", "cancelled"] },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "detectedStack": { "type": "array" },
+        "installedRuntimes": { "type": "array" },
+        "missingRuntimes": { "type": "array" },
+        "playwrightAvailable": { "type": "boolean" },
+        "tasks": { "type": "array" },
+        "failedTasks": { "type": "array" },
+        "blockedTasks": { "type": "array" },
+        "executedChecks": { "type": "array" },
+        "untestedOrBlocked": { "type": "array" },
+        "repairAttempts": { "type": "number" },
+        "totalDurationMs": { "type": "number" },
+        "resumedFrom": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["missionId", "ownerId", "projectId", "userRequest", "status", "summary", "detectedStack", "installedRuntimes", "missingRuntimes", "playwrightAvailable", "tasks", "failedTasks", "blockedTasks", "executedChecks", "untestedOrBlocked", "repairAttempts", "totalDurationMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -289,6 +317,10 @@
     "/projects/{projectId}/operations/{operationId}": {
       "schema": { "$ref": "#/entities/OperationLog" },
       "description": "Execution logs, builds, tests, and snapshots for a project"
+    },
+    "/projects/{projectId}/missions/{missionId}": {
+      "schema": { "$ref": "#/entities/CollaborativeMission" },
+      "description": "Persisted collaborative multi-agent mission history and summaries"
     },
     "/hostedSites/{siteId}": {
       "schema": { "$ref": "#/entities/HostedSite" },

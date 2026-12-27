@@ -40,18 +40,18 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
   const capabilities = [
     {
       icon: Layers,
-      title: 'Orchestrateur Multi-Agents',
-      desc: 'Planification et génération coordonnée Frontend, Backend, SQL et Android.',
+      title: 'Mission Autonome Multi-Fichiers',
+      desc: 'Planification et génération coordonnée Frontend, Backend, CSS, JS et SQL avec boucle 5 briques.',
     },
     {
       icon: Palette,
-      title: 'Studio Identité & Icônes',
-      desc: 'Génération automatique de logo, favicon, manifeste PWA et icônes adaptatives Android.',
+      title: 'Studio Identité & Icônes Web',
+      desc: 'Génération automatique de logo vectoriel, favicon et manifeste web PWA.',
     },
     {
       icon: Smartphone,
-      title: 'Prévisualisation Web & Android',
-      desc: 'Rendu interactif en direct sur navigateur et gabarit mobile Capacitor.',
+      title: 'Aperçu Responsive en Direct',
+      desc: 'Rendu interactif sur ordinateur, tablette et mobile avec validation isolée.',
     },
     {
       icon: Database,
@@ -71,36 +71,31 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#0B0F19] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col">
       {/* 3-Zone Top Bar */}
-      <header className="border-b border-slate-800/80 px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
+      <header className="border-b border-slate-200 bg-white px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
         <a
           href="/"
-          className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
-          <svg className="w-7 h-7 shrink-0" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="assaneMark" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#6366F1" />
-                <stop offset="100%" stopColor="#3B82F6" />
-              </linearGradient>
-            </defs>
-            <rect width="128" height="128" rx="28" fill="#131B2E" />
-            <path d="M64 24L100 96H79L64 64L49 96H28L64 24Z" fill="url(#assaneMark)" />
-            <path d="M51 82H77" stroke="#F8FAFC" strokeWidth="6" strokeLinecap="round" />
-          </svg>
-          <span>ASSANE AI</span>
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center shadow-xs">
+            <svg className="w-4 h-4" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+              <path d="M64 22L100 96H79L64 62L49 96H28L64 22Z" fill="#FFFFFF" />
+              <path d="M51 82H77" stroke="#312E81" strokeWidth="7" strokeLinecap="round" />
+            </svg>
+          </div>
+          <span>Assane AI Studio</span>
         </a>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
-          <a href="#capacites" className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-500">
+          <a href="#capacites" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
             Capacités
           </a>
-          <a href="#studio-icones" className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">
-            Icônes & Android
+          <a href="#studio-icones" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+            Design & Icônes
           </a>
-          <a href="#infrastructure" className="hover:text-slate-100 transition-colors whitespace-nowrap shrink-0">
-            Infrastructure
+          <a href="#infrastructure" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
+            Cloudflare & GitHub
           </a>
         </nav>
 
@@ -108,7 +103,7 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
           type="button"
           onClick={handleGoogleLogin}
           disabled={loading}
-          className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+          className="px-4 py-2 text-sm font-medium bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-full transition-colors whitespace-nowrap shrink-0"
         >
           {loading ? 'Connexion...' : 'Connexion Google'}
         </button>
@@ -118,20 +113,17 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-12 lg:py-20 space-y-16">
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
-            <div className="flex items-center gap-2 text-xs text-indigo-300 font-medium">
-              <span>Plateforme IDE Autonome</span>
-              <span aria-hidden="true">·</span>
-              <span>Web & Android Capacitor</span>
-              <span aria-hidden="true">·</span>
-              <span>ASSANE Cloud Auth</span>
+            <div className="inline-flex w-fit items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-xs">
+              <span className="w-2 h-2 rounded-full bg-indigo-600" />
+              <span>Assane AI Studio · Sites Web & Cloudflare Pages</span>
             </div>
 
-            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.12] text-balance">
-              Créez, testez et préparez vos applications Web et Android depuis un seul espace.
+            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12] text-balance">
+              Créez vos idées avec Assane AI.
             </h1>
 
-            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
-              ASSANE AI orchestre la génération de code, la conception des tables SQL, l&apos;identité visuelle complète et la prévisualisation en direct, avec chaque projet isolé dans votre compte Google.
+            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
+              ASSANE AI orchestre la génération de code multi-fichiers, les tables SQL, l&apos;identité visuelle complète et la prévisualisation en direct, avec chaque projet isolé dans votre compte Google.
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -139,7 +131,7 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
                 type="button"
                 onClick={handleGoogleLogin}
                 disabled={loading}
-                className="inline-flex items-center gap-3 px-6 py-3 text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-xl transition-colors"
+                className="inline-flex items-center gap-3 px-6 py-3 text-sm font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-full transition-colors shadow-xs"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -151,70 +143,70 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
                 <ArrowRight className="w-4 h-4" />
               </button>
 
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>Vérification de session ASSANE active côté serveur</span>
               </div>
             </div>
 
             {error && (
-              <div className="p-3.5 rounded-lg bg-rose-950/50 border border-rose-800/70 text-sm text-rose-200">
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
                 {error}
               </div>
             )}
           </div>
 
-          <div className="lg:col-span-5 bg-[#121827] border border-slate-800/90 rounded-2xl p-6 flex flex-col justify-between space-y-6">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-6 shadow-xs">
             <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <span className="font-display text-sm font-semibold text-white">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                <span className="font-display text-sm font-semibold text-slate-900">
                   État réel du serveur
                 </span>
-                <span className="text-xs font-mono text-slate-400 tabular-nums">
+                <span className="text-xs font-mono text-slate-500 tabular-nums">
                   {infraStatus?.backend.nodeVersion || 'Node.js'}
                 </span>
               </div>
 
               <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60">
-                  <span className="text-slate-300">Serveur Central ASSANE</span>
-                  <span className={infraStatus?.backend.active ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-600">Serveur Central ASSANE</span>
+                  <span className={infraStatus?.backend.active ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
                     {infraStatus?.backend.active ? 'Actif' : 'Vérification...'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60">
-                  <span className="text-slate-300">ASSANE Auth & Cloud DB</span>
-                  <span className={infraStatus?.firebase.configured ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-600">ASSANE Auth & Cloud DB</span>
+                  <span className={infraStatus?.firebase.configured ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
                     {infraStatus?.firebase.configured ? 'Configuré' : 'Non configuré'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60">
-                  <span className="text-slate-300">Moteur IA actif</span>
-                  <span className="text-indigo-300 font-mono text-xs">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-600">Moteur IA actif</span>
+                  <span className="text-indigo-700 font-mono text-xs">
                     {infraStatus?.ai.activeEngine || 'Vérification...'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between py-1.5">
-                  <span className="text-slate-300">Générateur d&apos;icônes Web & Android</span>
-                  <span className="text-emerald-400 font-medium">Prêt</span>
+                  <span className="text-slate-600">Générateur Web & Cloudflare Pages</span>
+                  <span className="text-emerald-700 font-medium">Prêt</span>
                 </div>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-800/80 text-xs text-slate-400 leading-relaxed">
+            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 leading-relaxed">
               Chaque compte Google dispose de ses propres projets, fichiers, schémas de tables et journaux d&apos;opérations isolés par règles de sécurité ASSANE.
             </div>
           </div>
         </section>
 
         {/* Capabilities Grid */}
-        <section id="capacites" className="space-y-6 pt-4 border-t border-slate-800/70">
+        <section id="capacites" className="space-y-6 pt-4 border-t border-slate-200">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <h2 className="font-display text-2xl font-bold text-white">
-                Architecture de l&apos;atelier ASSANE AI
+              <h2 className="font-display text-2xl font-bold text-slate-900">
+                Architecture de l&apos;atelier Assane AI Studio
               </h2>
-              <p className="text-sm text-slate-400 mt-1">
+              <p className="text-sm text-slate-500 mt-1">
                 Outils intégrés pour concevoir, prévisualiser et exporter vos projets sans quitter l&apos;interface.
               </p>
             </div>
@@ -226,13 +218,13 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
               return (
                 <div
                   key={item.title}
-                  className="bg-[#121827] border border-slate-800/80 rounded-xl p-5 space-y-2.5"
+                  className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2.5 shadow-xs"
                 >
-                  <div className="flex items-center gap-2.5 text-indigo-400">
+                  <div className="flex items-center gap-2.5 text-indigo-600">
                     <Icon className="w-4 h-4 shrink-0" />
-                    <h3 className="font-display text-sm font-semibold text-white">{item.title}</h3>
+                    <h3 className="font-display text-sm font-semibold text-slate-900">{item.title}</h3>
                   </div>
-                  <p className="text-sm text-slate-400 leading-relaxed">{item.desc}</p>
+                  <p className="text-sm text-slate-600 leading-relaxed">{item.desc}</p>
                 </div>
               );
             })}
@@ -242,31 +234,31 @@ export function AuthGate({ infraStatus }: AuthGateProps) {
         {/* Brand & Android Preview Callout */}
         <section
           id="studio-icones"
-          className="bg-[#121827] border border-slate-800/80 rounded-2xl p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center"
+          className="bg-white border border-slate-200 rounded-2xl p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center shadow-xs"
         >
           <div className="lg:col-span-7 space-y-3">
-            <h2 className="font-display text-xl font-bold text-white">
+            <h2 className="font-display text-xl font-bold text-slate-900">
               Module automatique d&apos;icônes et d&apos;identité visuelle
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Dès la création d&apos;un projet, ASSANE AI génère un logo vectoriel unique, le favicon SVG/ICO, les icônes Apple Touch et PWA, ainsi que les ressources Android adaptatives (`mipmap`, `AndroidManifest.xml` et écran de démarrage Capacitor).
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Dès la création d&apos;un site web, ASSANE AI génère un logo vectoriel unique, le favicon SVG/ICO, les icônes PWA, puis prépare un déploiement propre sur Cloudflare Pages et GitHub.
             </p>
           </div>
-          <div id="infrastructure" className="lg:col-span-5 flex flex-wrap gap-3 lg:justify-end text-xs font-mono text-slate-300">
-            <span className="px-3 py-2 bg-[#0B0F19] border border-slate-800 rounded-lg">favicon.ico</span>
-            <span className="px-3 py-2 bg-[#0B0F19] border border-slate-800 rounded-lg">manifest.webmanifest</span>
-            <span className="px-3 py-2 bg-[#0B0F19] border border-slate-800 rounded-lg">ic_launcher.xml</span>
-            <span className="px-3 py-2 bg-[#0B0F19] border border-slate-800 rounded-lg">capacitor.config.ts</span>
+          <div id="infrastructure" className="lg:col-span-5 flex flex-wrap gap-2.5 lg:justify-end text-xs font-mono text-slate-700">
+            <span className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full">index.html</span>
+            <span className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full">favicon.ico</span>
+            <span className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full">manifest.webmanifest</span>
+            <span className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full">pages.dev</span>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-slate-800/80 px-6 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+      <footer className="border-t border-slate-200 bg-white px-6 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
         <div className="flex items-center gap-2">
           <Code2 className="w-3.5 h-3.5" />
-          <span>ASSANE AI</span>
+          <span>Assane AI Studio</span>
         </div>
-        <span>ASSANE AI · Créé par ASSANE MOUSSA GOUDIABY · Export Web & Android</span>
+        <span>ASSANE AI · Créé par ASSANE MOUSSA GOUDIABY · Plateforme Web & Cloudflare Pages</span>
       </footer>
     </div>
   );

@@ -7,11 +7,10 @@ import {
   Download,
   ExternalLink,
   FolderArchive,
+  Github,
   Globe,
   Pencil,
   Rocket,
-  Server,
-  Smartphone,
   XCircle,
 } from 'lucide-react';
 import type { InfraStatusReport, Project, ProjectFile } from '../types.ts';
@@ -24,6 +23,9 @@ interface DeployAndInfraProps {
   infraStatus: InfraStatusReport | null;
   onRefreshInfra: () => Promise<void>;
   onUpdateProjectUrls: (updates: Partial<Pick<Project, 'status' | 'webUrl' | 'apiUrl'>>) => Promise<void>;
+  onExportGitHub?: () => Promise<void>;
+  onDeployCloudflare?: () => Promise<void>;
+  deployBusy?: boolean;
 }
 
 export function DeployAndInfra({
@@ -33,6 +35,9 @@ export function DeployAndInfra({
   infraStatus,
   onRefreshInfra,
   onUpdateProjectUrls,
+  onExportGitHub,
+  onDeployCloudflare,
+  deployBusy = false,
 }: DeployAndInfraProps) {
   const [exportingZip, setExportingZip] = useState(false);
   const [probeUrl, setProbeUrl] = useState(project.webUrl || '');
@@ -97,13 +102,13 @@ export function DeployAndInfra({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${project.slug}-web-android.zip`;
+      a.download = `${project.slug}-web.zip`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       setProviderMsg(
-        `Archive ${project.slug}-web-android.zip téléchargée (${files.length} fichier(s) Web + Capacitor Android).`
+        `Archive ${project.slug}-web.zip téléchargée (${files.length} fichier(s) Web).`
       );
     } catch (err) {
       setProviderMsg(err instanceof Error ? err.message : 'Erreur export ZIP.');
@@ -186,11 +191,18 @@ export function DeployAndInfra({
           : 'Configuration serveur requise',
       },
       {
-        name: 'ASSANE Edge Web Hosting',
+        name: 'Cloudflare Pages / Edge Web',
         ok: Boolean(infraStatus?.integrations.cloudflare.configured),
         detail: infraStatus?.integrations.cloudflare.configured
           ? 'Configuré'
-          : 'Configuration serveur requise',
+          : 'Configurez dans Paramètres > API / Secrets',
+      },
+      {
+        name: 'GitHub Export & Sync',
+        ok: Boolean(infraStatus?.integrations.github.configured),
+        detail: infraStatus?.integrations.github.configured
+          ? 'Configuré'
+          : 'Configurez dans Paramètres > API / Secrets',
       },
       {
         name: 'ASSANE Cloud & Mobile Build',
@@ -199,30 +211,27 @@ export function DeployAndInfra({
           ? 'Configuré'
           : 'Configuration serveur requise',
       },
-      {
-        name: 'ASSANE Code Sync',
-        ok: Boolean(infraStatus?.integrations.github.configured),
-        detail: infraStatus?.integrations.github.configured
-          ? 'Configuré'
-          : 'Configuration serveur requise',
-      },
     ];
+
+    const runtimeEntries = infraStatus?.runtimes?.tools
+      ? Object.values(infraStatus.runtimes.tools)
+      : [];
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
-            <h2 className="font-display text-xl font-bold text-white">
+            <h2 className="font-display text-xl font-bold text-slate-900">
               ASSANE CLOUD & INFRASTRUCTURE
             </h2>
-            <p className="text-sm text-slate-400 mt-1">
-              État vérifié en temps réel des services backend, fournisseurs Cloud et outils de compilation du conteneur.
+            <p className="text-sm text-slate-600 mt-1">
+              État vérifié en temps réel des services backend, fournisseurs Cloud et runtimes polyglottes du conteneur.
             </p>
           </div>
           <button
             type="button"
             onClick={onRefreshInfra}
-            className="px-4 py-2 text-xs font-medium bg-[#121827] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="px-4 py-2 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-full transition-colors whitespace-nowrap shrink-0"
           >
             Actualiser les diagnostics
           </button>
@@ -232,33 +241,131 @@ export function DeployAndInfra({
           {services.map((svc) => (
             <div
               key={svc.name}
-              className="bg-[#121827] border border-slate-800/80 rounded-xl p-5 space-y-2"
+              className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-sm font-semibold text-white">{svc.name}</span>
+                <span className="font-display text-sm font-semibold text-slate-900">{svc.name}</span>
                 {svc.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 ) : (
-                  <XCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <XCircle className="w-4 h-4 text-amber-600 shrink-0" />
                 )}
               </div>
-              <p className="text-xs text-slate-400 font-mono break-words">{svc.detail}</p>
+              <p className="text-xs text-slate-500 font-mono break-words">{svc.detail}</p>
             </div>
           ))}
         </div>
 
-        <div className="bg-[#121827] border border-slate-800/80 rounded-xl p-5 space-y-3">
-          <h3 className="font-display text-sm font-semibold text-white">
-            Chaîne technique détectée sur le serveur d&apos;exécution
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
-            <ToolchainBadge label="Docker Engine" active={Boolean(infraStatus?.toolchain.docker)} />
-            <ToolchainBadge label="Java JDK" active={Boolean(infraStatus?.toolchain.java)} />
-            <ToolchainBadge label="Gradle Android" active={Boolean(infraStatus?.toolchain.gradle)} />
-            <ToolchainBadge label="Audit DOM ASSANE" active={Boolean(infraStatus?.toolchain.playwright)} />
+        <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-semibold text-slate-900">
+              Chaîne technique &amp; runtimes détectés sur le serveur d&apos;exécution
+            </h3>
+            <span className="font-mono text-[11px] text-slate-500">
+              {infraStatus?.runtimes?.availableList.length || 0} runtime(s) disponible(s) ·{' '}
+              {infraStatus?.runtimes?.missingList.length || 0} absent(s)
+            </span>
           </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Les services non configurés affichent leur état exact. Pour les activer, renseignez leurs paramètres côté serveur dans votre espace administrateur.
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs font-mono">
+            <ToolchainBadge
+              label="Docker Engine"
+              active={Boolean(infraStatus?.toolchain.docker)}
+            />
+            <ToolchainBadge
+              label="Playwright (paquet)"
+              active={Boolean(infraStatus?.browser?.packageInstalled ?? infraStatus?.toolchain.playwright)}
+            />
+            <ToolchainBadge
+              label="Chromium headless"
+              active={Boolean(infraStatus?.browser?.available ?? infraStatus?.toolchain.chromium)}
+              detail={infraStatus?.browser?.executablePath ? 'binaire détecté' : undefined}
+            />
+            <ToolchainBadge
+              label="Cloudflare Pages"
+              active={Boolean(infraStatus?.integrations.cloudflare.configured)}
+            />
+          </div>
+          {runtimeEntries.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <div className="text-xs font-medium text-slate-800">
+                Runtimes polyglottes &amp; outils système (état réel vérifié)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-[11px] font-mono">
+                {runtimeEntries.map((tool) => (
+                  <div
+                    key={tool.name}
+                    title={tool.available ? `${tool.version || 'OK'} (${tool.path})` : 'Absent dans ce conteneur'}
+                    className={`px-2.5 py-2 rounded-lg border flex flex-col gap-0.5 ${
+                      tool.available
+                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate font-semibold">{tool.name}</span>
+                      <span className="shrink-0 text-[10px]">
+                        {tool.available ? 'Disponible' : 'Absent'}
+                      </span>
+                    </div>
+                    {tool.available && tool.version && (
+                      <span className="truncate text-[9px] text-emerald-700/80">
+                        {tool.version}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {infraStatus?.providers && infraStatus.providers.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <div className="text-xs font-medium text-slate-800">
+                Fournisseurs IA &amp; slots extensibles (aucune valeur de clé affichée)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[11px]">
+                {infraStatus.providers.map((prov) => (
+                  <div
+                    key={prov.id}
+                    className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 truncate">{prov.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[9px] font-medium shrink-0 ${
+                          prov.configured
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-white text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        {prov.configured ? 'Configuré' : 'Absent'}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 truncate">
+                      {prov.requiredEnvVars.join(' + ')} ·{' '}
+                      {prov.adapterStatus === 'integrated' ? 'intégré' : 'slot extensible'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {infraStatus?.containerLimitations && infraStatus.containerLimitations.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 space-y-1.5">
+              <div className="text-xs font-medium text-amber-900">
+                Limitations réelles de l&apos;hébergement détectées
+              </div>
+              <ul className="list-disc pl-4 text-xs text-amber-800/90 space-y-1">
+                {infraStatus.containerLimitations.map((lim, i) => (
+                  <li key={i}>{lim}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Les services et runtimes non installés affichent leur état réel sans simulation. L&apos;agent s&apos;adapte automatiquement aux outils disponibles sur ce serveur.
           </p>
         </div>
       </div>
@@ -267,13 +374,13 @@ export function DeployAndInfra({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h2 className="font-display text-xl font-bold text-white">
-            Déploiement Web & Package Android
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Déploiement Web & Cloudflare Pages
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Exportez le code source complet Web + Android avec icônes générées, vérifiez les services ASSANE Cloud et testez vos URL publiques.
+          <p className="text-sm text-slate-600 mt-1">
+            Déployez directement votre site sur Cloudflare Pages, exportez vers GitHub ou téléchargez le code source complet (.zip).
           </p>
         </div>
 
@@ -282,7 +389,7 @@ export function DeployAndInfra({
             type="button"
             onClick={() => handleAutoPublishInView()}
             disabled={busyProvider !== null}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-60 text-amber-900 rounded-full transition-colors whitespace-nowrap"
           >
             <Rocket className="w-4 h-4" />
             <span>{busyProvider === 'publish' ? 'Publication...' : 'Publier en ligne'}</span>
@@ -292,7 +399,7 @@ export function DeployAndInfra({
             type="button"
             onClick={handleExportZip}
             disabled={exportingZip}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-full transition-colors whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>{exportingZip ? 'Préparation ZIP...' : 'Télécharger Bundle (.zip)'}</span>
@@ -301,62 +408,83 @@ export function DeployAndInfra({
       </div>
 
       {providerMsg && (
-        <div className="p-3.5 rounded-lg bg-[#121827] border border-slate-700 text-sm text-slate-200">
+        <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-xs text-sm text-slate-800">
           {providerMsg}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Web Deployment & URL Verification */}
-        <div className="bg-[#121827] border border-slate-800/80 rounded-xl p-6 space-y-5">
+        <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Globe className="w-5 h-5 text-indigo-400" />
-              <h3 className="font-display text-base font-semibold text-white">Déploiement Web</h3>
+              <Globe className="w-5 h-5 text-indigo-600" />
+              <h3 className="font-display text-base font-semibold text-slate-900">Déploiement Web</h3>
             </div>
-            <span className="text-xs font-mono text-slate-400">
+            <span className="text-xs font-mono text-slate-500">
               {infraStatus?.integrations.cloudflare.configured
                 ? 'ASSANE Edge Web configuré'
                 : 'ASSANE Edge Web non configuré'}
             </span>
           </div>
 
-          <div className="space-y-2 text-sm text-slate-300">
+          <div className="space-y-2 text-sm text-slate-600">
             <p>
-              Votre application inclut <span className="font-mono text-white">public/favicon.svg</span> et{' '}
-              <span className="font-mono text-white">public/manifest.webmanifest</span>.
+              Votre application inclut <span className="font-mono text-slate-900">public/favicon.svg</span> et{' '}
+              <span className="font-mono text-slate-900">public/manifest.webmanifest</span>.
             </p>
             {!infraStatus?.integrations.cloudflare.configured && (
-              <p className="text-xs text-amber-300">
+              <p className="text-xs text-amber-700">
                 Configuration serveur requise pour publication ASSANE Edge Web directe.
               </p>
             )}
           </div>
 
           <div className="flex flex-wrap gap-2.5">
+            {onExportGitHub && (
+              <button
+                type="button"
+                onClick={() => void onExportGitHub()}
+                disabled={busyProvider !== null || deployBusy}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl"
+              >
+                <Github className="w-3.5 h-3.5" />
+                <span>Exporter vers GitHub</span>
+              </button>
+            )}
+            {onDeployCloudflare && (
+              <button
+                type="button"
+                onClick={() => void onDeployCloudflare()}
+                disabled={busyProvider !== null || deployBusy}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-orange-600 hover:bg-orange-700 disabled:opacity-60 text-white rounded-xl"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>Déployer sur Cloudflare</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => handleTestProvider('/api/deploy/test-cloudflare', 'ASSANE Edge Web')}
-              disabled={busyProvider !== null}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-lg"
+              onClick={() => handleTestProvider('/api/deploy/test-github', 'GitHub')}
+              disabled={busyProvider !== null || deployBusy}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl"
             >
-              <Cloud className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Vérifier ASSANE Edge Web</span>
+              <Github className="w-3.5 h-3.5 text-slate-700" />
+              <span>Tester GitHub</span>
             </button>
-
             <button
               type="button"
-              onClick={() => handleTestProvider('/api/deploy/test-github', 'ASSANE Code Sync')}
-              disabled={busyProvider !== null}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-lg"
+              onClick={() => handleTestProvider('/api/deploy/test-cloudflare', 'Cloudflare Pages')}
+              disabled={busyProvider !== null || deployBusy}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl"
             >
-              <Server className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Vérifier ASSANE Code Sync</span>
+              <Cloud className="w-3.5 h-3.5 text-orange-600" />
+              <span>Tester Cloudflare</span>
             </button>
           </div>
 
-          <div className="pt-4 border-t border-slate-800/80 space-y-2.5">
-            <label className="block text-xs font-medium text-slate-300">
+          <div className="pt-4 border-t border-slate-100 space-y-2.5">
+            <label className="block text-xs font-medium text-slate-700">
               Vérifier et associer une URL publique HTTPS déployée
             </label>
             <div className="flex gap-2">
@@ -365,18 +493,18 @@ export function DeployAndInfra({
                 placeholder="https://mon-projet.assane.ai"
                 value={probeUrl}
                 onChange={(e) => setProbeUrl(e.target.value)}
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0B0F19] border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-indigo-400 focus:bg-white"
               />
               <button
                 type="button"
                 onClick={handleProbeHttps}
                 disabled={busyProvider !== null}
-                className="px-3.5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg whitespace-nowrap"
+                className="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl whitespace-nowrap"
               >
                 Tester HTTP
               </button>
             </div>
-            {probeResult && <p className="text-xs text-slate-300">{probeResult}</p>}
+            {probeResult && <p className="text-xs text-slate-600">{probeResult}</p>}
             {project.webUrl && (
               <div className="pt-2 space-y-2">
                 {editingSlug ? (
@@ -385,19 +513,19 @@ export function DeployAndInfra({
                       type="text"
                       value={slugDraft}
                       onChange={(e) => setSlugDraft(e.target.value)}
-                      className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-[#0B0F19] border border-indigo-500/60 rounded text-white"
+                      className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-indigo-300 rounded-lg text-slate-900"
                     />
                     <button
                       type="button"
                       onClick={() => handleAutoPublishInView(slugDraft)}
-                      className="px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded"
+                      className="px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg"
                     >
                       Republier
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingSlug(false)}
-                      className="px-2 py-1.5 text-xs text-slate-400"
+                      className="px-2 py-1.5 text-xs text-slate-500"
                     >
                       Annuler
                     </button>
@@ -408,7 +536,7 @@ export function DeployAndInfra({
                       href={project.webUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 font-mono break-all"
+                      className="inline-flex items-center gap-1.5 text-xs text-indigo-600 hover:text-indigo-800 font-mono break-all"
                     >
                       <span>{project.webUrl}</span>
                       <ExternalLink className="w-3 h-3 shrink-0" />
@@ -421,17 +549,17 @@ export function DeployAndInfra({
                         setCopiedUrl(true);
                         setTimeout(() => setCopiedUrl(false), 2000);
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-[#0B0F19] border border-slate-700 text-slate-200 rounded"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 text-slate-700 rounded-lg"
                     >
-                      {copiedUrl ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-indigo-400" />}
+                      {copiedUrl ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-indigo-600" />}
                       <span>{copiedUrl ? 'Copié' : 'Copier le lien public'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingSlug(true)}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-[#0B0F19] border border-slate-700 text-slate-200 rounded"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 text-slate-700 rounded-lg"
                     >
-                      <Pencil className="w-3 h-3 text-indigo-400" />
+                      <Pencil className="w-3 h-3 text-indigo-600" />
                       <span>Modifier</span>
                     </button>
                   </div>
@@ -441,58 +569,50 @@ export function DeployAndInfra({
           </div>
         </div>
 
-        {/* Android Capacitor APK Readiness */}
-        <div className="bg-[#121827] border border-slate-800/80 rounded-xl p-6 space-y-5">
+        {/* Export Web Archive & Site Summary */}
+        <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-indigo-400" />
-              <h3 className="font-display text-base font-semibold text-white">
-                Compilation Android APK (Capacitor)
+              <FolderArchive className="w-5 h-5 text-indigo-600" />
+              <h3 className="font-display text-base font-semibold text-slate-900">
+                Export Web & Identifiant du site
               </h3>
             </div>
-            <span className="text-xs font-mono text-slate-400">
-              {infraStatus?.toolchain.gradle ? 'Gradle prêt' : 'ASSANE Cloud Build requis'}
+            <span className="text-xs font-mono text-slate-500">
+              {files.length} fichier(s)
             </span>
           </div>
 
-          <div className="space-y-2 text-xs font-mono bg-[#0B0F19] border border-slate-800 rounded-lg p-4 text-slate-300">
-            <div>Package ID : {project.packageId}</div>
-            <div>Version : {project.apkVersion || '1.0.0'}</div>
+          <div className="space-y-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl p-4 text-slate-700">
+            <div>Nom du projet : {project.name}</div>
+            <div>Nom de site (slug Cloudflare) : {project.slug}</div>
+            <div>URL de production : {project.webUrl || 'Non encore publié'}</div>
             <div>
-              AndroidManifest & Mipmap :{' '}
-              {files.some((f) => f.path.includes('AndroidManifest.xml'))
-                ? 'Générés et synchronisés'
-                : 'À synchroniser dans Identité & Icônes'}
+              Cloudflare Pages :{' '}
+              {infraStatus?.integrations.cloudflare.configured
+                ? 'Connecté et prêt'
+                : 'À configurer dans Paramètres > API / Secrets'}
             </div>
             <div>
-              Workflow GitHub Actions APK (.github/workflows/build-apk.yml) :{' '}
-              {files.some((f) => f.path === '.github/workflows/build-apk.yml')
-                ? 'Prêt (./gradlew assembleDebug)'
-                : 'À générer via Identité & Icônes ou Chat IA'}
-            </div>
-            <div>
-              Java JDK local : {infraStatus?.toolchain.java ? 'Disponible' : 'Absent (compilation cloud GitHub Actions)'}
-            </div>
-            <div>
-              Gradle local : {infraStatus?.toolchain.gradle ? 'Disponible' : 'Absent (compilation cloud GitHub Actions)'}
+              GitHub Export :{' '}
+              {infraStatus?.integrations.github.configured
+                ? 'Connecté et prêt'
+                : 'À configurer dans Paramètres > API / Secrets'}
             </div>
           </div>
 
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Votre projet inclut <span className="font-mono text-white">capacitor.config.ts</span>,{' '}
-            <span className="font-mono text-white">android/app/build.gradle</span> et le workflow{' '}
-            <span className="font-mono text-white">.github/workflows/build-apk.yml</span> pour compiler{' '}
-            <span className="font-mono text-white">./gradlew assembleDebug</span> gratuitement sur GitHub Actions et télécharger votre fichier <span className="font-mono text-white">.apk</span>.
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Votre site web est prêt pour un déploiement direct sur Cloudflare Pages (<span className="font-mono text-slate-900">{project.slug}.pages.dev</span>) ou en export ZIP autonome.
           </p>
 
           <button
             type="button"
             onClick={handleExportZip}
             disabled={exportingZip}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-100 rounded-lg"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-xl"
           >
-            <FolderArchive className="w-4 h-4 text-indigo-400" />
-            <span>Exporter le projet Android Capacitor (.zip)</span>
+            <FolderArchive className="w-4 h-4 text-indigo-600" />
+            <span>Télécharger le site Web (.zip)</span>
           </button>
         </div>
       </div>
@@ -500,12 +620,15 @@ export function DeployAndInfra({
   );
 }
 
-function ToolchainBadge({ label, active }: { label: string; active: boolean }) {
+function ToolchainBadge({ label, active, detail }: { label: string; active: boolean; detail?: string }) {
   return (
-    <div className="px-3 py-2.5 bg-[#0B0F19] border border-slate-800 rounded-lg flex items-center justify-between gap-2">
-      <span className="text-slate-300">{label}</span>
-      <span className={active ? 'text-emerald-400' : 'text-slate-500'}>
-        {active ? 'Prêt' : 'Absent'}
+    <div
+      title={detail}
+      className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2"
+    >
+      <span className="text-slate-700 truncate">{label}</span>
+      <span className={active ? 'text-emerald-700 font-semibold shrink-0' : 'text-slate-400 shrink-0'}>
+        {active ? 'Disponible' : 'Absent'}
       </span>
     </div>
   );

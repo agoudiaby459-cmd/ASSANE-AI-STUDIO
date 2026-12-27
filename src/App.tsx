@@ -1,31 +1,40 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ArrowLeft,
   Bot,
+  Box,
   Check,
+  CheckCircle2,
   Cloud,
-  Code2,
   Copy,
-  Cpu,
-  Database,
   ExternalLink,
   FolderKanban,
-  GitBranch,
+  FolderTree,
+  Github,
   Globe,
   History,
+  Image as ImageIcon,
   KeyRound,
-  LayoutDashboard,
   Loader2,
   Menu,
-  Monitor,
-  Palette,
+  PanelLeftClose,
   Pencil,
+  Plus,
   Rocket,
   Settings,
-  Smartphone,
-  Terminal,
+  Sparkles,
   X,
+  XCircle,
 } from 'lucide-react';
+import { SiteIdentityModal } from './components/SiteIdentityModal.tsx';
+import {
+  CloudflarePublishModal,
+  type CloudflarePublishPayload,
+} from './components/CloudflarePublishModal.tsx';
+import { applySiteIdentityToHtml, extractSiteIdentity } from './utils/siteIdentity.ts';
+import { clearLoopProject } from './lib/autonomousLoop.ts';
+import { inferStarterFileLanguage, STARTER_TEMPLATE_FILES } from './lib/starterTemplate.ts';
 import { auth, getAuthHeaders, testConnection } from './lib/firebase.ts';
 import {
   appendConversationMessage,
@@ -88,8 +97,8 @@ import { DashboardView } from './components/DashboardView.tsx';
 import { ProjectManagerView } from './components/ProjectManagerView.tsx';
 import { HostingStudioView } from './components/HostingStudioView.tsx';
 import { ApiManagerView } from './components/ApiManagerView.tsx';
-import { AutonomousEnginePanel } from './components/AutonomousEnginePanel.tsx';
-import { GithubSandboxPanel } from './components/GithubSandboxPanel.tsx';
+import { EducationHubView } from './components/CapabilitiesHubViews.tsx';
+import { ImageStudioView } from './components/ImageStudioView.tsx';
 import { AssistantWorkspace } from './components/AssistantWorkspace.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 import { CodeEditorStudio } from './components/CodeEditorStudio.tsx';
@@ -100,22 +109,31 @@ import { DeployAndInfra } from './components/DeployAndInfra.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string; icon: typeof Bot }> = [
-  { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'assistant', label: 'Chat IA', icon: Bot },
-  { id: 'autonomous', label: 'Agent Autonome', icon: Cpu },
-  { id: 'github-sandbox', label: 'GitHub Sandbox', icon: GitBranch },
-  { id: 'projects', label: 'Projets & Versions', icon: FolderKanban },
-  { id: 'hosting', label: 'ASSANE Hosting', icon: Globe },
-  { id: 'apis', label: 'Gestionnaire API', icon: KeyRound },
+  { id: 'editor', label: 'Explorateur IDE', icon: FolderTree },
   { id: 'history', label: 'Historique', icon: History },
-  { id: 'editor', label: 'Éditeur de code', icon: Code2 },
-  { id: 'branding', label: 'Identité & Icônes', icon: Palette },
-  { id: 'database', label: 'Base de données', icon: Database },
-  { id: 'terminal', label: 'Terminal', icon: Terminal },
-  { id: 'deploy', label: 'Déploiement & APK', icon: Rocket },
-  { id: 'infrastructure', label: 'ASSANE Cloud', icon: Cloud },
   { id: 'settings', label: 'Paramètres', icon: Settings },
 ];
+
+const ALL_VIEW_LABELS: Record<WorkspaceView, string> = {
+  dashboard: 'Tableau de bord',
+  assistant: 'Chat IA',
+  multimedia: 'Création multimédia',
+  education: 'Éducation',
+  projects: 'Projets & Versions',
+  hosting: 'ASSANE Hosting',
+  apis: 'Gestionnaire API',
+  history: 'Historique',
+  editor: 'Explorateur IDE',
+  branding: 'Identité & Icônes',
+  database: 'Base de données',
+  terminal: 'Exécution avancée',
+  deploy: 'Déploiement Web',
+  infrastructure: 'ASSANE Cloud',
+  settings: 'Paramètres',
+};
+
+const PRIMARY_SIDEBAR_VIEWS: WorkspaceView[] = ['assistant', 'editor', 'history', 'settings'];
 
 function AssaneWorkspaceApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -138,8 +156,10 @@ function AssaneWorkspaceApp() {
   const [apiConnections, setApiConnections] = useState<ApiConnection[]>([]);
   const [resources, setResources] = useState<WorkspaceResourceUsage | null>(null);
 
-  const [activeView, setActiveView] = useState<WorkspaceView>('dashboard');
+  const [activeView, setActiveView] = useState<WorkspaceView>('assistant');
+  const [pendingChatPrompt, setPendingChatPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
 
@@ -149,10 +169,38 @@ function AssaneWorkspaceApp() {
   const [editingPublishSlug, setEditingPublishSlug] = useState(false);
   const [publishSlugDraft, setPublishSlugDraft] = useState('');
 
+  const [deployProgress, setDeployProgress] = useState<{
+    provider: 'github' | 'cloudflare';
+    running: boolean;
+    step: string;
+    detail: string;
+    steps: Array<{ step: string; detail: string }>;
+    url?: string;
+    message?: string;
+    error?: string;
+  } | null>(null);
+
+  const [identityModalOpen, setIdentityModalOpen] = useState(false);
+  const [cfPublishModalOpen, setCfPublishModalOpen] = useState(false);
+
   const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+  const activeIndexHtmlFile = files.find((f) => f.path === 'index.html' || f.path === 'preview/index.html');
+  const activeSiteIdentity = extractSiteIdentity(
+    activeIndexHtmlFile?.content || '',
+    activeProject?.name || 'Application Web'
+  );
 
   const refreshInfra = useCallback(async () => {
     try {
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        const headers = await getAuthHeaders();
+        const resp = await fetch('/api/infra/status/me', { headers });
+        if (resp.ok) {
+          setInfraStatus(await resp.json());
+          return;
+        }
+      }
       const resp = await fetch('/api/infra/status');
       if (resp.ok) {
         setInfraStatus(await resp.json());
@@ -223,6 +271,7 @@ function AssaneWorkspaceApp() {
           ]);
           setHostedSites(sites);
           setApiConnections(apis);
+          void refreshInfra();
           refreshResources();
           if (list[0]) {
             setProjects(list);
@@ -253,13 +302,339 @@ function AssaneWorkspaceApp() {
       setAuthReady(true);
     });
     return unsub;
-  }, [loadSelectedProject, refreshResources]);
+  }, [loadSelectedProject, refreshInfra, refreshResources]);
 
   const handleSelectProject = async (projectId: string) => {
     if (!firebaseUser) return;
     setActiveProjectId(projectId);
     await loadSelectedProject(firebaseUser.uid, projectId);
   };
+
+  const runDirectDeployStream = useCallback(
+    async (
+      provider: 'github' | 'cloudflare',
+      overrideSlug?: string,
+      overrideFiles?: Array<{ path: string; content: string }>,
+      siteMeta?: { title?: string; description?: string; faviconDataUrl?: string }
+    ): Promise<{ ok: boolean; url?: string; slug?: string; error?: string }> => {
+      if (!firebaseUser || !activeProject || deployProgress?.running) {
+        return { ok: false, error: 'Déploiement déjà en cours ou projet non chargé.' };
+      }
+      const filesToSend =
+        overrideFiles && overrideFiles.length > 0
+          ? overrideFiles
+          : files.map((f) => ({ path: f.path, content: f.content }));
+      if (filesToSend.length === 0) {
+        const msg = "Générez d'abord un site web avec ASSANE AI avant de déployer.";
+        setDeployProgress({
+          provider,
+          running: false,
+          step: 'Vérification',
+          detail: '',
+          steps: [],
+          error: msg,
+        });
+        return { ok: false, error: msg };
+      }
+
+      const targetSlug = (overrideSlug ?? activeProject.slug).trim() || activeProject.slug;
+      const initialStep =
+        provider === 'github' ? 'Préparation GitHub' : 'Préparation';
+      setDeployProgress({
+        provider,
+        running: true,
+        step: initialStep,
+        detail: 'Connexion au serveur de déploiement...',
+        steps: [{ step: initialStep, detail: 'Connexion au serveur de déploiement...' }],
+      });
+
+      try {
+        const headers = await getAuthHeaders();
+        const endpoint =
+          provider === 'github' ? '/api/deploy/github' : '/api/deploy/cloudflare';
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            projectId: activeProject.id,
+            slug: targetSlug,
+            projectName: targetSlug,
+            files: filesToSend,
+            ...(provider === 'cloudflare' && siteMeta ? { siteMeta } : {}),
+          }),
+        });
+
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('ndjson')) {
+          const data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+          throw new Error(
+            resp.status === 405
+              ? `Méthode HTTP 405 refusée sur ${endpoint}. Vérifiez que le serveur est à jour.`
+              : data.error || data.message || `Échec déploiement (HTTP ${resp.status}).`
+          );
+        }
+
+        const reader = resp.body?.getReader();
+        if (!reader) {
+          throw new Error('Flux de progression indisponible.');
+        }
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalResult: {
+          ok?: boolean;
+          url?: string;
+          repoUrl?: string;
+          message?: string;
+          error?: string;
+        } | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            try {
+              const evt = JSON.parse(line);
+              if (evt.type === 'progress') {
+                setDeployProgress((prev) => {
+                  const baseSteps = prev ? [...prev.steps] : [];
+                  const last = baseSteps[baseSteps.length - 1];
+                  if (last && last.step === evt.step) {
+                    baseSteps[baseSteps.length - 1] = { step: evt.step, detail: evt.detail || '' };
+                  } else {
+                    baseSteps.push({ step: evt.step, detail: evt.detail || '' });
+                  }
+                  return {
+                    provider,
+                    running: true,
+                    step: evt.step || '',
+                    detail: evt.detail || '',
+                    steps: baseSteps,
+                  };
+                });
+              } else if (evt.type === 'result') {
+                finalResult = evt;
+              }
+            } catch {
+              // Ignore malformed partial chunk
+            }
+          }
+        }
+
+        if (buffer.trim()) {
+          try {
+            const evt = JSON.parse(buffer.trim());
+            if (evt.type === 'result') finalResult = evt;
+          } catch {
+            // ignore
+          }
+        }
+
+        if (!finalResult || !finalResult.ok) {
+          throw new Error(
+            finalResult?.error ||
+              finalResult?.message ||
+              `Échec du déploiement ${provider === 'github' ? 'GitHub' : 'Cloudflare Pages'}.`
+          );
+        }
+
+        const targetUrl = finalResult.url || finalResult.repoUrl || '';
+        setDeployProgress((prev) => ({
+          provider,
+          running: false,
+          step: 'Terminé',
+          detail: finalResult?.message || 'Opération réussie.',
+          steps: prev
+            ? [...prev.steps, { step: 'Terminé', detail: finalResult?.message || 'En ligne.' }]
+            : [{ step: 'Terminé', detail: finalResult?.message || 'En ligne.' }],
+          url: targetUrl,
+          message: finalResult?.message,
+        }));
+
+        if (provider === 'cloudflare' && targetUrl) {
+          await updateProjectStatus(activeProject.id, {
+            status: 'deployed',
+            webUrl: targetUrl,
+          }).catch(() => {});
+          if (targetSlug !== activeProject.slug) {
+            await updateProjectMeta(activeProject.id, { slug: targetSlug }).catch(() => {});
+          }
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === activeProject.id
+                ? { ...p, slug: targetSlug, status: 'deployed', webUrl: targetUrl }
+                : p
+            )
+          );
+        }
+
+        const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
+          kind: 'deploy',
+          status: 'success',
+          summary:
+            provider === 'github'
+              ? `Export GitHub (${targetSlug})`
+              : `Déploiement Cloudflare Pages (${targetSlug})`,
+          logs: `${finalResult.message || ''}\n${targetUrl}`.trim(),
+          version: activeProject.apkVersion || '1.0.0',
+        }).catch(() => null);
+        if (op) setOperations((prev) => [op, ...prev]);
+        void refreshInfra();
+        return { ok: true, url: targetUrl, slug: targetSlug };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur réseau lors du déploiement.';
+        setDeployProgress((prev) => ({
+          provider,
+          running: false,
+          step: 'Erreur',
+          detail: message,
+          steps: prev ? prev.steps : [],
+          error: message,
+        }));
+        return { ok: false, error: message };
+      }
+    },
+    [activeProject, deployProgress?.running, files, firebaseUser, refreshInfra]
+  );
+
+  const handleRenameProjectSite = useCallback(
+    async (newName: string, newSlug: string) => {
+      if (!activeProject) return;
+      const cleanName = newName.trim() || activeProject.name;
+      const cleanSlug =
+        newSlug
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || activeProject.slug;
+      await updateProjectMeta(activeProject.id, { name: cleanName, slug: cleanSlug });
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProject.id ? { ...p, name: cleanName, slug: cleanSlug } : p
+        )
+      );
+    },
+    [activeProject]
+  );
+
+  const handleSaveSiteIdentity = useCallback(
+    async (payload: { name: string; slug: string; title: string; faviconHref: string }) => {
+      if (!firebaseUser || !activeProject) return;
+      await updateProjectMeta(activeProject.id, {
+        name: payload.name,
+        slug: payload.slug,
+      });
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProject.id ? { ...p, name: payload.name, slug: payload.slug } : p
+        )
+      );
+
+      const targetPath = activeIndexHtmlFile?.path || 'index.html';
+      const updatedHtml = applySiteIdentityToHtml(activeIndexHtmlFile?.content || '', {
+        title: payload.title,
+        faviconHref: payload.faviconHref || undefined,
+      });
+      const saved = await upsertProjectFile(
+        firebaseUser.uid,
+        activeProject.id,
+        targetPath,
+        'html',
+        updatedHtml
+      );
+      setFiles((prev) => {
+        const exists = prev.some((f) => f.id === saved.id || f.path === saved.path);
+        return exists
+          ? prev.map((f) => (f.id === saved.id || f.path === saved.path ? saved : f))
+          : [...prev, saved];
+      });
+    },
+    [activeIndexHtmlFile, activeProject, firebaseUser]
+  );
+
+  const handlePublishCloudflareFromModal = useCallback(
+    async (payload: CloudflarePublishPayload) => {
+      if (!firebaseUser || !activeProject) {
+        return { ok: false, error: 'Aucun projet actif sélectionné.' };
+      }
+
+      await updateProjectMeta(activeProject.id, {
+        name: payload.name,
+        slug: payload.slug,
+      });
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProject.id ? { ...p, name: payload.name, slug: payload.slug } : p
+        )
+      );
+
+      const targetPath = activeIndexHtmlFile?.path || 'index.html';
+      const hasUploadedIcon = Boolean(payload.faviconHref && payload.faviconHref.trim());
+      // Always reference physical /favicon.png in index.html (never giant inline Base64 that can trigger Vite eof-in-tag)
+      const safeIndexFaviconHref = hasUploadedIcon
+        ? payload.faviconHref.startsWith('data:')
+          ? '/favicon.png'
+          : payload.faviconHref
+        : undefined;
+      const updatedHtml = applySiteIdentityToHtml(activeIndexHtmlFile?.content || '', {
+        title: payload.title,
+        description: payload.description || undefined,
+        faviconHref: safeIndexFaviconHref,
+        ogImageHref:
+          hasUploadedIcon && payload.faviconHref.startsWith('data:')
+            ? `https://${payload.slug}.pages.dev/favicon.png`
+            : payload.faviconHref || undefined,
+      });
+
+      const saved = await upsertProjectFile(
+        firebaseUser.uid,
+        activeProject.id,
+        targetPath,
+        'html',
+        updatedHtml
+      );
+
+      const freshFilesMap = new Map<string, string>();
+      for (const f of files) {
+        freshFilesMap.set(f.path, f.content);
+      }
+      freshFilesMap.set(saved.path, saved.content);
+
+      setFiles((prev) => {
+        const exists = prev.some((f) => f.id === saved.id || f.path === saved.path);
+        return exists
+          ? prev.map((f) => (f.id === saved.id || f.path === saved.path ? saved : f))
+          : [...prev, saved];
+      });
+
+      const freshFilesArray = Array.from(freshFilesMap.entries()).map(([path, content]) => ({
+        path,
+        content,
+      }));
+
+      return runDirectDeployStream('cloudflare', payload.slug, freshFilesArray, {
+        title: payload.title,
+        description: payload.description,
+        faviconDataUrl: payload.faviconHref || undefined,
+      });
+    },
+    [activeIndexHtmlFile, activeProject, files, firebaseUser, runDirectDeployStream]
+  );
+
+  const handleExportGitHub = useCallback(async () => {
+    await runDirectDeployStream('github');
+  }, [runDirectDeployStream]);
+  const handleDeployCloudflare = useCallback(
+    (overrideSlug?: string) => runDirectDeployStream('cloudflare', overrideSlug),
+    [runDirectDeployStream]
+  );
+  const handleDeployCloudflareVoid = useCallback(async () => {
+    setCfPublishModalOpen(true);
+  }, []);
 
   const handleAutoPublish = async (customSlug?: string) => {
     if (!firebaseUser || !activeProject || publishing) return;
@@ -619,146 +994,12 @@ function AssaneWorkspaceApp() {
     setMessages((prev) => [...prev, saved]);
   };
 
-  const handleApplyOrchestrationResult = async (result: {
-    files: Array<{ path: string; language: string; content: string }>;
-    tables: Array<{
-      name: string;
-      description: string;
-      columns: Array<{ name: string; type: string; nullable: boolean; primaryKey: boolean }>;
-      sampleRows: Array<Record<string, string | number | boolean>>;
-      sqlMigration: string;
-    }>;
-    brandingSuggestion?: {
-      appName: string;
-      tagline: string;
-      primaryColor: string;
-      secondaryColor: string;
-      backgroundColor: string;
-      iconStyle: 'geometric' | 'monogram' | 'emblem' | 'minimal';
-      logoSvg: string;
-    };
-  }) => {
-    if (!firebaseUser || !activeProject) return;
 
-    const savedFilesBatch = await Promise.all(
-      result.files.map((f) =>
-        upsertProjectFile(firebaseUser.uid, activeProject.id, f.path, f.language, f.content)
-      )
-    );
-    const updatedFiles = [...files];
-    for (const saved of savedFilesBatch) {
-      const idx = updatedFiles.findIndex((x) => x.id === saved.id);
-      if (idx >= 0) updatedFiles[idx] = saved;
-      else updatedFiles.push(saved);
-    }
-
-    const savedTablesBatch = await Promise.all(
-      result.tables.map((t) => upsertProjectTable(firebaseUser.uid, activeProject.id, t))
-    );
-    const updatedTables = [...tables];
-    for (const saved of savedTablesBatch) {
-      const idx = updatedTables.findIndex((x) => x.id === saved.id);
-      if (idx >= 0) updatedTables[idx] = saved;
-      else updatedTables.push(saved);
-    }
-
-    if (result.brandingSuggestion && (result.files.length > 0 || result.brandingSuggestion.logoSvg)) {
-      const b = result.brandingSuggestion;
-      const savedBrand = await saveProjectBranding(firebaseUser.uid, activeProject.id, {
-        appName: b.appName || activeProject.name,
-        tagline: b.tagline || activeProject.description,
-        primaryColor: b.primaryColor || '#6366F1',
-        secondaryColor: b.secondaryColor || '#3B82F6',
-        backgroundColor: b.backgroundColor || '#0B0F19',
-        iconStyle: ['geometric', 'monogram', 'emblem', 'minimal'].includes(b.iconStyle)
-          ? b.iconStyle
-          : 'geometric',
-        logoSvg: b.logoSvg || branding?.logoSvg || '',
-        customLogoDataUrl: branding?.customLogoDataUrl || '',
-      });
-      setBranding(savedBrand);
-
-      const headers = await getAuthHeaders();
-      const brandResp = await fetch('/api/brand/build-assets', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          appName: savedBrand.appName,
-          tagline: savedBrand.tagline,
-          primaryColor: savedBrand.primaryColor,
-          secondaryColor: savedBrand.secondaryColor,
-          backgroundColor: savedBrand.backgroundColor,
-          iconStyle: savedBrand.iconStyle,
-          logoSvg: savedBrand.logoSvg,
-          packageId: activeProject.packageId,
-          slug: activeProject.slug,
-        }),
-      });
-      if (brandResp.ok) {
-        const brandAssets = await brandResp.json();
-        const savedAssetsBatch = await Promise.all(
-          (brandAssets.files || []).map((af: { path: string; language: string; content: string }) =>
-            upsertProjectFile(firebaseUser.uid, activeProject.id, af.path, af.language, af.content)
-          )
-        );
-        for (const savedAsset of savedAssetsBatch) {
-          const idx = updatedFiles.findIndex((x) => x.id === savedAsset.id);
-          if (idx >= 0) updatedFiles[idx] = savedAsset;
-          else updatedFiles.push(savedAsset);
-        }
-      }
-    }
-
-    setFiles(updatedFiles);
-    setTables(updatedTables);
-
-    await updateProjectStatus(activeProject.id, {
-      status: 'ready',
-      fileCount: updatedFiles.length,
-      tableCount: updatedTables.length,
-    });
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === activeProject.id
-          ? { ...p, status: 'ready', fileCount: updatedFiles.length, tableCount: updatedTables.length }
-          : p
-      )
-    );
-  };
-
-  const handleRunAutoCheck = async () => {
-    if (!firebaseUser || !activeProject) return;
-    try {
-      const headers = await getAuthHeaders();
-      const resp = await fetch('/api/workspace/exec', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          projectId: activeProject.id,
-          command: 'run-dom-check',
-          files: files.map((f) => ({ path: f.path, content: f.content })),
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const op = await recordOperationLog(firebaseUser.uid, activeProject.id, {
-          kind: 'test',
-          status: data.exitCode === 0 ? 'success' : 'error',
-          summary: 'Audit DOM automatique post-génération',
-          logs: `${data.stdout}\n${data.stderr || ''}`.trim(),
-          version: activeProject.apkVersion || '1.0.0',
-        });
-        setOperations((prev) => [op, ...prev]);
-      }
-    } catch {
-      // Non-fatal auto-check
-    }
-  };
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#0B0F19] text-slate-300 flex items-center justify-center text-sm">
-        Initialisation de votre espace ASSANE AI...
+      <div className="min-h-screen bg-[#F8F9FA] text-slate-600 flex items-center justify-center text-sm">
+        Initialisation de votre espace Assane AI Studio...
       </div>
     );
   }
@@ -767,28 +1008,134 @@ function AssaneWorkspaceApp() {
     return <AuthGate infraStatus={infraStatus} />;
   }
 
-  return (
-    <div className="min-h-screen bg-[#0B0F19] text-slate-100 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 flex-col border-r border-slate-800/80 bg-[#0E1422] shrink-0">
-        <div className="h-14 px-5 border-b border-slate-800/80 flex items-center gap-2.5">
-          <svg className="w-6 h-6 shrink-0" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-            <rect width="128" height="128" rx="28" fill="#182032" />
-            <path d="M64 24L100 96H79L64 64L49 96H28L64 24Z" fill="#6366F1" />
-            <path d="M51 82H77" stroke="#F8FAFC" strokeWidth="6" strokeLinecap="round" />
-          </svg>
-          <span className="font-display text-base font-bold tracking-tight text-white">
-            ASSANE AI
+  const handleCreateNewProjectQuick = async () => {
+    if (!firebaseUser) return;
+    const created = await createStarterProject(firebaseUser.uid, {
+      name: `Projet ${projects.length + 1}`,
+      description: '',
+      packagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
+    });
+    setProjects((prev) => [created, ...prev]);
+    setActiveProjectId(created.id);
+    await loadSelectedProject(firebaseUser.uid, created.id);
+    setActiveView('assistant');
+    setMobileMenuOpen(false);
+  };
+
+  const renderDrawerBody = (closeOnPick: boolean) => (
+    <div className="flex flex-col h-full bg-white text-slate-800">
+      <div className="h-14 px-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('assistant');
+            if (closeOnPick) setMobileMenuOpen(false);
+          }}
+          className="flex items-center gap-2.5 text-left"
+        >
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white shadow-xs">
+            <Box className="w-4 h-4" />
+          </div>
+          <span className="font-display font-semibold text-sm text-slate-900">
+            Assane AI Studio
           </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => (closeOnPick ? setMobileMenuOpen(false) : setDesktopDrawerOpen(false))}
+          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+          aria-label="Fermer le menu"
+        >
+          {closeOnPick ? <X className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        <div className="space-y-1">
+          <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            Explore
+          </div>
+          {[
+            { id: 'assistant' as WorkspaceView, label: 'Chat IA', icon: Sparkles },
+            { id: 'multimedia' as WorkspaceView, label: 'Images & Médias', icon: ImageIcon },
+            { id: 'history' as WorkspaceView, label: 'Historique', icon: History },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveView(item.id);
+                  if (closeOnPick) setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-sm rounded-lg transition-colors ${
+                  active
+                    ? 'bg-slate-100 text-slate-900 font-medium'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            Build
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCreateNewProjectQuick()}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 text-sm font-medium text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>New app</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('projects');
+              if (closeOnPick) setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-sm rounded-lg transition-colors ${
+              activeView === 'projects'
+                ? 'bg-slate-100 text-slate-900 font-medium'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <FolderKanban className="w-4 h-4 shrink-0" />
+            <span>Mes projets</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('editor');
+              if (closeOnPick) setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-sm rounded-lg transition-colors ${
+              activeView === 'editor'
+                ? 'bg-slate-100 text-slate-900 font-medium'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <FolderTree className="w-4 h-4 shrink-0" />
+            <span>Explorateur IDE</span>
+          </button>
         </div>
 
         {projects.length > 1 && (
-          <div className="p-3 border-b border-slate-800/80 space-y-1.5">
-            <div className="text-xs text-slate-400 px-1">Espace actif</div>
+          <div className="pt-2 border-t border-slate-100 px-1 space-y-1.5">
+            <div className="px-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Projet actif
+            </div>
             <select
               value={activeProject?.id || ''}
-              onChange={(e) => handleSelectProject(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-medium bg-[#0B0F19] border border-slate-800 rounded-lg text-white"
+              onChange={(e) => void handleSelectProject(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-indigo-400"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -798,203 +1145,309 @@ function AssaneWorkspaceApp() {
             </select>
           </div>
         )}
+      </nav>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/50'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+      <div className="border-t border-slate-100 px-3 py-2.5 flex items-center justify-around shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('settings');
+            if (closeOnPick) setMobileMenuOpen(false);
+          }}
+          title="Paramètres & Outils"
+          className={`p-2 rounded-lg transition-colors ${
+            activeView === 'settings' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('apis');
+            if (closeOnPick) setMobileMenuOpen(false);
+          }}
+          title="Gestionnaire API"
+          className={`p-2 rounded-lg transition-colors ${
+            activeView === 'apis' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <KeyRound className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('history');
+            if (closeOnPick) setMobileMenuOpen(false);
+          }}
+          title="Historique"
+          className={`p-2 rounded-lg transition-colors ${
+            activeView === 'history' ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <History className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
 
-        <div className="p-3 border-t border-slate-800/80 space-y-3">
-          <button
-            type="button"
-            onClick={() => setActiveView('infrastructure')}
-            className="w-full text-left p-3 rounded-xl bg-[#101626] hover:bg-[#141C30] border border-slate-800/90 space-y-1.5 transition-colors"
-          >
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-white">ASSANE Cloud</span>
-              <span className="text-emerald-400 font-medium">
-                {infraStatus?.backend.active ? 'En ligne' : 'Vérification'}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 truncate">
-              {infraStatus?.ai.activeEngine || 'ASSANE AI Core'}
-            </p>
-          </button>
-
-          <div className="px-1 text-xs text-slate-400 space-y-0.5">
-            <div className="truncate font-medium text-slate-200">{profile?.displayName}</div>
-            <div className="truncate text-[11px]">{profile?.email}</div>
-          </div>
-        </div>
-      </aside>
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex">
+      {/* Desktop Collapsible White Drawer (Image 1) */}
+      {desktopDrawerOpen && (
+        <aside className="hidden lg:flex w-64 flex-col border-r border-slate-200 bg-white shrink-0 h-screen sticky top-0 z-30 shadow-xs">
+          {renderDrawerBody(false)}
+        </aside>
+      )}
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-[#0E1422] border-r border-slate-800 flex flex-col z-10">
-            <div className="h-14 px-4 border-b border-slate-800 flex items-center justify-between">
-              <span className="font-display font-bold text-white">ASSANE AI</span>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {projects.length > 1 && (
-              <div className="p-3 border-b border-slate-800">
-                <select
-                  value={activeProject?.id || ''}
-                  onChange={(e) => handleSelectProject(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-[#0B0F19] border border-slate-800 rounded-lg text-white"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveView(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg ${
-                      activeView === item.id
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-300 hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+          <aside className="relative w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col z-10 shadow-xl">
+            {renderDrawerBody(true)}
           </aside>
         </div>
       )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
-        <header className="h-14 border-b border-slate-800/80 px-4 lg:px-6 flex items-center justify-between gap-4 bg-[#0B0F19]">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Clean Light Top Bar (Images 2 & 3) */}
+        <header className="h-12 border-b border-slate-200/90 px-3 lg:px-5 flex items-center justify-between gap-4 bg-white shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 text-slate-300 hover:text-white"
+              className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+              aria-label="Menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm text-slate-400 truncate">
-              <span className="text-slate-200 font-medium truncate">
-                {activeProject ? activeProject.name : 'Espace personnel'}
-              </span>
-              <span aria-hidden="true">/</span>
-              <span className="truncate">
-                {NAV_ITEMS.find((n) => n.id === activeView)?.label}
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setDesktopDrawerOpen((v) => !v)}
+              className="hidden lg:inline-flex p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+              aria-label="Afficher le menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {activeView !== 'assistant' && (
+              <button
+                type="button"
+                onClick={() => setActiveView('assistant')}
+                className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Accueil</span>
+              </button>
+            )}
+
+            {!PRIMARY_SIDEBAR_VIEWS.includes(activeView) && (
+              <button
+                type="button"
+                onClick={() => setActiveView('settings')}
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap shrink-0"
+              >
+                <span>{ALL_VIEW_LABELS[activeView]}</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Center Project Title */}
+          <div className="hidden md:flex items-center gap-2 min-w-0">
+            {projects.length > 1 ? (
+              <select
+                value={activeProject?.id || ''}
+                onChange={(e) => void handleSelectProject(e.target.value)}
+                className="px-3 py-1 text-xs font-medium bg-slate-50 border border-slate-200 rounded-full text-slate-700 focus:outline-none focus:border-indigo-400"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-xs font-medium text-slate-700 truncate max-w-[260px]">
+                {activeProject ? activeProject.name : 'Assane AI Studio'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {activeProject && (
+              <button
+                type="button"
+                onClick={() => setIdentityModalOpen(true)}
+                title="Paramètres du site : nom, slug Cloudflare, titre d’onglet (<title>) et icône (favicon)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 rounded-full whitespace-nowrap transition-colors"
+              >
+                {activeSiteIdentity.faviconHref ? (
+                  <img
+                    src={activeSiteIdentity.faviconHref}
+                    alt="Favicon"
+                    className="w-3.5 h-3.5 rounded-sm object-cover shrink-0"
+                  />
+                ) : (
+                  <Globe className="w-3.5 h-3.5 text-indigo-600" />
+                )}
+                <span className="hidden lg:inline">Identité</span>
+              </button>
+            )}
             {!aiGenerating && files.length > 0 && (
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveView('assistant')}
-                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#121827] hover:bg-slate-800 border border-slate-800 text-slate-300 rounded-lg whitespace-nowrap"
+                  onClick={() => void handleExportGitHub()}
+                  disabled={Boolean(deployProgress?.running)}
+                  title="Exporter vers GitHub"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-medium bg-white hover:bg-slate-100 disabled:opacity-60 border border-slate-200 text-slate-800 rounded-full whitespace-nowrap transition-colors"
                 >
-                  <Monitor className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Web Preview</span>
+                  {deployProgress?.running && deployProgress.provider === 'github' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Github className="w-3.5 h-3.5 text-slate-700" />
+                  )}
+                  <span className="hidden xl:inline">Exporter vers GitHub</span>
+                  <span className="xl:hidden">GitHub</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setActiveView('deploy')}
-                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#121827] hover:bg-slate-800 border border-slate-800 text-slate-300 rounded-lg whitespace-nowrap"
+                  onClick={() => setCfPublishModalOpen(true)}
+                  disabled={Boolean(deployProgress?.running)}
+                  title="Publier le site sur Cloudflare Pages"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-medium bg-orange-50 hover:bg-orange-100 disabled:opacity-60 border border-orange-200 text-orange-900 rounded-full whitespace-nowrap transition-colors"
                 >
-                  <Smartphone className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Android APK</span>
+                  {deployProgress?.running && deployProgress.provider === 'cloudflare' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Cloud className="w-3.5 h-3.5 text-orange-600" />
+                  )}
+                  <span className="hidden xl:inline">Déployer sur Cloudflare</span>
+                  <span className="xl:hidden">Déployer</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAutoPublish()}
+                  disabled={publishing}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold bg-amber-50 hover:bg-amber-100 disabled:opacity-60 border border-amber-200 text-amber-900 rounded-full whitespace-nowrap transition-colors"
+                >
+                  {publishing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Rocket className="w-3.5 h-3.5 text-amber-700" />
+                  )}
+                  <span>{publishing ? 'Publication...' : 'Publier'}</span>
                 </button>
               </>
             )}
 
             <button
               type="button"
-              onClick={() => handleAutoPublish()}
-              disabled={publishing || aiGenerating}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-lg whitespace-nowrap"
-            >
-              {publishing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Rocket className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">{publishing ? 'Publication...' : 'Publier en ligne'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setActiveView('settings')}
-              className="flex items-center gap-2 ml-1"
-              title="Paramètres du compte"
+              title="Paramètres & Outils"
+              aria-label="Paramètres"
+              className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                activeView === 'settings'
+                  ? 'bg-slate-900 border-slate-900 text-white'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
             >
-              {profile?.photoURL ? (
-                <img
-                  src={profile.photoURL}
-                  alt={profile.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 rounded-full border border-slate-700 object-cover"
-                />
-              ) : (
-                <div className="w-7 h-7 rounded-full bg-indigo-600 text-xs font-bold flex items-center justify-center text-white">
-                  {(profile?.displayName?.[0] || 'A').toUpperCase()}
-                </div>
-              )}
+              <Settings className="w-4 h-4" />
             </button>
           </div>
         </header>
 
+        {/* Live GitHub / Cloudflare Step-by-Step Deployment Progress Panel */}
+        {deployProgress && (
+          <div className="border-b border-slate-200 bg-slate-50 px-4 lg:px-6 py-2.5 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {deployProgress.running ? (
+                  <Loader2 className="w-3.5 h-3.5 text-indigo-600 animate-spin shrink-0" />
+                ) : deployProgress.error ? (
+                  <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                )}
+                <span className="font-semibold text-slate-900 shrink-0">
+                  {deployProgress.provider === 'github' ? 'Export GitHub' : 'Déploiement Cloudflare Pages'}
+                </span>
+                <span className="text-slate-500 truncate">
+                  {deployProgress.error ? deployProgress.error : `${deployProgress.step}${deployProgress.detail ? ` · ${deployProgress.detail}` : ''}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {deployProgress.url && (
+                  <a
+                    href={deployProgress.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"
+                  >
+                    <span>Ouvrir le site en direct</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                {deployProgress.error && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('settings')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 rounded-md"
+                  >
+                    <KeyRound className="w-3 h-3 text-indigo-600" />
+                    <span>Paramètres API</span>
+                  </button>
+                )}
+                {!deployProgress.running && (
+                  <button
+                    type="button"
+                    onClick={() => setDeployProgress(null)}
+                    aria-label="Fermer"
+                    className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {deployProgress.steps.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {deployProgress.steps.map((s, idx) => {
+                  const isCurrent = deployProgress.running && idx === deployProgress.steps.length - 1;
+                  return (
+                    <span
+                      key={`${s.step}-${idx}`}
+                      title={s.detail}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                        isCurrent
+                          ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-medium'
+                          : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <span>{s.step}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Automatic Publication Result Bar with Copier & Modifier */}
         {publishResult && (
-          <div className="border-b border-slate-800 bg-[#101626] px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="border-b border-slate-200 bg-amber-50/60 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             {publishResult.error ? (
-              <span className="text-rose-300">{publishResult.error}</span>
+              <span className="text-rose-700 font-medium">{publishResult.error}</span>
             ) : (
               <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
-                <span className="text-emerald-400 font-semibold shrink-0">Site publié :</span>
+                <span className="text-emerald-700 font-semibold shrink-0">Site publié :</span>
                 {editingPublishSlug ? (
                   <form
                     onSubmit={(e) => {
@@ -1008,19 +1461,19 @@ function AssaneWorkspaceApp() {
                       value={publishSlugDraft}
                       onChange={(e) => setPublishSlugDraft(e.target.value)}
                       placeholder="mon-application"
-                      className="px-2.5 py-1 text-xs font-mono bg-[#0B0F19] border border-indigo-500/60 rounded text-white focus:outline-none"
+                      className="px-2.5 py-1 text-xs font-mono bg-white border border-indigo-300 rounded text-slate-900 focus:outline-none focus:border-indigo-500"
                     />
                     <button
                       type="submit"
                       disabled={publishing}
-                      className="px-2.5 py-1 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded"
+                      className="px-2.5 py-1 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded"
                     >
                       {publishing ? '...' : 'Enregistrer & Republier'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingPublishSlug(false)}
-                      className="px-2 py-1 text-xs text-slate-400 hover:text-white"
+                      className="px-2 py-1 text-xs text-slate-500 hover:text-slate-900"
                     >
                       Annuler
                     </button>
@@ -1030,7 +1483,7 @@ function AssaneWorkspaceApp() {
                     href={publishResult.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-indigo-300 hover:text-indigo-200 truncate"
+                    className="inline-flex items-center gap-1 font-mono text-indigo-700 hover:text-indigo-900 truncate"
                   >
                     <span className="truncate">{publishResult.url}</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1045,16 +1498,16 @@ function AssaneWorkspaceApp() {
                   <button
                     type="button"
                     onClick={() => handleCopyPublishedUrl(publishResult.url)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-md"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-md"
                   >
                     {copiedPublishUrl ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-400" />
+                        <Check className="w-3 h-3 text-emerald-600" />
                         <span>Copié</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3 h-3 text-indigo-400" />
+                        <Copy className="w-3 h-3 text-indigo-600" />
                         <span>Copier le lien public</span>
                       </>
                     )}
@@ -1065,9 +1518,9 @@ function AssaneWorkspaceApp() {
                       setPublishSlugDraft(publishResult.slug);
                       setEditingPublishSlug(true);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-md"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-md"
                   >
-                    <Pencil className="w-3 h-3 text-indigo-400" />
+                    <Pencil className="w-3 h-3 text-indigo-600" />
                     <span>Modifier</span>
                   </button>
                 </>
@@ -1076,7 +1529,7 @@ function AssaneWorkspaceApp() {
                 type="button"
                 onClick={() => setPublishResult(null)}
                 title="Fermer"
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1 text-slate-400 hover:text-slate-900"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1085,9 +1538,9 @@ function AssaneWorkspaceApp() {
         )}
 
         {/* Active Viewport */}
-        <main className="flex-1 p-4 lg:p-5 overflow-y-auto">
+        <main className={`flex-1 overflow-y-auto bg-[#F8F9FA] ${activeView === 'assistant' || activeView === 'editor' ? 'p-0' : 'p-4 lg:p-6'}`}>
           {loadingWorkspace ? (
-            <div className="py-16 text-center text-sm text-slate-400">
+            <div className="py-16 text-center text-sm text-slate-500">
               Chargement du workspace depuis ASSANE Cloud...
             </div>
           ) : (
@@ -1263,97 +1716,35 @@ function AssaneWorkspaceApp() {
                 />
               )}
 
-              {activeView === 'autonomous' && activeProject && (
-                <AutonomousEnginePanel
+
+
+              {activeView === 'multimedia' && (
+                <ImageStudioView
                   project={activeProject}
-                  files={files}
-                  preferredEngine={settings?.preferredAiEngine || 'auto'}
-                  onChangeEngine={async (nextEngine) => {
-                    if (!firebaseUser) return;
-                    setSettings((prev) => (prev ? { ...prev, preferredAiEngine: nextEngine } : prev));
-                    await updateUserSettingsDoc(firebaseUser.uid, {
-                      preferredAiEngine: nextEngine,
-                      defaultPackagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
-                      autoTestOnGenerate: settings?.autoTestOnGenerate ?? true,
-                    }).catch(() => {});
+                  onOpenWithPrompt={(p) => {
+                    setPendingChatPrompt(p);
+                    setActiveView('assistant');
                   }}
-                  onSyncModifiedFiles={async (modified) => {
-                    if (!firebaseUser || modified.length === 0) return;
-                    const savedBatch = await Promise.all(
-                      modified.map((f) =>
-                        upsertProjectFile(firebaseUser.uid, activeProject.id, f.path, f.language, f.content)
-                      )
-                    );
-                    setFiles((prev) => {
-                      const next = [...prev];
-                      for (const saved of savedBatch) {
-                        const idx = next.findIndex((x) => x.id === saved.id);
-                        if (idx >= 0) next[idx] = saved;
-                        else next.push(saved);
-                      }
-                      return next;
-                    });
-                    await updateProjectStatus(activeProject.id, {
-                      fileCount: Math.max(files.length, savedBatch.length),
-                    }).catch(() => {});
-                  }}
-                  onRecordOperation={async (op) => {
-                    const saved = await recordOperationLog(firebaseUser.uid, activeProject.id, {
-                      ...op,
-                      version: activeProject.apkVersion || '1.0.0',
-                    });
-                    setOperations((prev) => [saved, ...prev]);
-                  }}
+                  onNavigateView={setActiveView}
                 />
               )}
 
-              {activeView === 'github-sandbox' && activeProject && (
-                <GithubSandboxPanel
-                  project={activeProject}
-                  files={files}
-                  preferredEngine={settings?.preferredAiEngine || 'auto'}
-                  onChangeEngine={async (nextEngine) => {
-                    if (!firebaseUser) return;
-                    setSettings((prev) => (prev ? { ...prev, preferredAiEngine: nextEngine } : prev));
-                    await updateUserSettingsDoc(firebaseUser.uid, {
-                      preferredAiEngine: nextEngine,
-                      defaultPackagePrefix: settings?.defaultPackagePrefix || 'com.assaneai',
-                      autoTestOnGenerate: settings?.autoTestOnGenerate ?? true,
-                    }).catch(() => {});
-                  }}
-                  onSyncModifiedFiles={async (modified) => {
-                    if (!firebaseUser || modified.length === 0) return;
-                    const savedBatch = await Promise.all(
-                      modified.map((f) =>
-                        upsertProjectFile(firebaseUser.uid, activeProject.id, f.path, f.language, f.content)
-                      )
-                    );
-                    setFiles((prev) => {
-                      const next = [...prev];
-                      for (const saved of savedBatch) {
-                        const idx = next.findIndex((x) => x.id === saved.id);
-                        if (idx >= 0) next[idx] = saved;
-                        else next.push(saved);
-                      }
-                      return next;
-                    });
-                    await updateProjectStatus(activeProject.id, {
-                      fileCount: Math.max(files.length, savedBatch.length),
-                    }).catch(() => {});
-                  }}
-                  onRecordOperation={async (op) => {
-                    const saved = await recordOperationLog(firebaseUser.uid, activeProject.id, {
-                      ...op,
-                      version: activeProject.apkVersion || '1.0.0',
-                    });
-                    setOperations((prev) => [saved, ...prev]);
+              {activeView === 'education' && (
+                <EducationHubView
+                  onOpenWithPrompt={(p) => {
+                    setPendingChatPrompt(p);
+                    setActiveView('assistant');
                   }}
                 />
               )}
 
               {activeView === 'assistant' && activeProject && (
                 <AssistantWorkspace
+                  userId={firebaseUser.uid}
                   project={activeProject}
+                  projects={projects}
+                  onSelectProject={handleSelectProject}
+                  onOpenProjectsManager={() => setActiveView('projects')}
                   files={files}
                   tables={tables}
                   branding={branding}
@@ -1362,6 +1753,8 @@ function AssaneWorkspaceApp() {
                   messages={messages}
                   preferredEngine={settings?.preferredAiEngine || 'auto'}
                   autoTestOnGenerate={settings?.autoTestOnGenerate ?? true}
+                  initialPrompt={pendingChatPrompt}
+                  onClearInitialPrompt={() => setPendingChatPrompt('')}
                   onChangeEngine={async (nextEngine) => {
                     if (!firebaseUser) return;
                     setSettings((prev) => (prev ? { ...prev, preferredAiEngine: nextEngine } : prev));
@@ -1394,9 +1787,11 @@ function AssaneWorkspaceApp() {
                     });
                   }}
                   onAppendMessage={handleAppendMessage}
-                  onApplyOrchestrationResult={handleApplyOrchestrationResult}
-                  onRunAutoCheck={handleRunAutoCheck}
                   onQuickPublish={() => handleAutoPublish()}
+                  onExportGitHub={handleExportGitHub}
+                  onDeployCloudflare={handleDeployCloudflare}
+                  onRenameProjectSite={handleRenameProjectSite}
+                  deployBusy={Boolean(deployProgress?.running)}
                   onQuickBackup={(label) =>
                     handleCreateSnapshot(label, 'Sauvegarde manuelle depuis Chat IA', activeProject.apkVersion, 'manual')
                   }
@@ -1432,7 +1827,11 @@ function AssaneWorkspaceApp() {
                 <CodeEditorStudio
                   project={activeProject}
                   files={files}
+                  branding={branding}
+                  operations={operations}
                   preferredEngine={settings?.preferredAiEngine || 'auto'}
+                  onOpenAssistant={() => setActiveView('assistant')}
+                  onRunAgentTool={handleRunAgentToolForActive}
                   onSaveFile={async (path, language, content) => {
                     const saved = await upsertProjectFile(
                       firebaseUser.uid,
@@ -1457,7 +1856,28 @@ function AssaneWorkspaceApp() {
                       activeProject.id,
                       files.map((f) => f.id)
                     );
-                    setFiles([]);
+                    clearLoopProject(activeProject.id);
+                    try {
+                      const headers = await getAuthHeaders();
+                      await fetch(`/api/workspace/reset/${encodeURIComponent(activeProject.id)}`, {
+                        method: 'DELETE',
+                        headers,
+                      });
+                    } catch {
+                      // Non-blocking: Firestore & local state still reset cleanly
+                    }
+                    const seeded = await Promise.all(
+                      Object.entries(STARTER_TEMPLATE_FILES).map(([filePath, content]) =>
+                        upsertProjectFile(
+                          firebaseUser.uid,
+                          activeProject.id,
+                          filePath,
+                          inferStarterFileLanguage(filePath),
+                          content
+                        )
+                      )
+                    );
+                    setFiles(seeded);
                   }}
                 />
               )}
@@ -1467,6 +1887,7 @@ function AssaneWorkspaceApp() {
                   project={activeProject}
                   branding={branding}
                   preferredEngine={settings?.preferredAiEngine || 'auto'}
+                  onOpenImageStudio={() => setActiveView('multimedia')}
                   onSaveBrandingAndFiles={async (nextBrand, generatedFiles) => {
                     const saved = await saveProjectBranding(
                       firebaseUser.uid,
@@ -1551,6 +1972,9 @@ function AssaneWorkspaceApp() {
                   files={files}
                   infraStatus={infraStatus}
                   onRefreshInfra={refreshInfra}
+                  onExportGitHub={handleExportGitHub}
+                  onDeployCloudflare={handleDeployCloudflareVoid}
+                  deployBusy={Boolean(deployProgress?.running)}
                   onUpdateProjectUrls={async (updates) => {
                     if (!activeProject) return;
                     await updateProjectStatus(activeProject.id, updates);
@@ -1566,6 +1990,26 @@ function AssaneWorkspaceApp() {
                   profile={profile}
                   settings={settings}
                   infraStatus={infraStatus}
+                  projects={projects}
+                  hostedSites={hostedSites}
+                  onNavigateView={(view) => setActiveView(view)}
+                  onEditProjectInStudio={async (projectId) => {
+                    if (projectId !== activeProject?.id) {
+                      await handleSelectProject(projectId);
+                    }
+                    setActiveView('assistant');
+                  }}
+                  onRedeploySite={async (projectId) => {
+                    if (projectId !== activeProject?.id) {
+                      await handleSelectProject(projectId);
+                    }
+                    setCfPublishModalOpen(true);
+                  }}
+                  onDeleteHostedSite={async (site) => {
+                    await deleteHostedSite(firebaseUser.uid, site.id);
+                    setHostedSites((prev) => prev.filter((s) => s.id !== site.id));
+                  }}
+                  onIntegrationsUpdated={refreshInfra}
                   onSaveSettings={async (updates) => {
                     await updateUserSettingsDoc(firebaseUser.uid, updates);
                     setSettings((prev) => (prev ? { ...prev, ...updates } : prev));
@@ -1576,6 +2020,40 @@ function AssaneWorkspaceApp() {
           )}
         </main>
       </div>
+      {activeProject && (
+        <SiteIdentityModal
+          open={identityModalOpen}
+          onClose={() => setIdentityModalOpen(false)}
+          projectName={activeProject.name}
+          projectSlug={activeProject.slug}
+          indexHtmlContent={activeIndexHtmlFile?.content || ''}
+          onSave={handleSaveSiteIdentity}
+        />
+      )}
+      {activeProject && (
+        <CloudflarePublishModal
+          open={cfPublishModalOpen}
+          onClose={() => setCfPublishModalOpen(false)}
+          projectName={activeProject.name}
+          projectSlug={activeProject.slug}
+          indexHtmlContent={activeIndexHtmlFile?.content || ''}
+          existingLiveUrl={activeProject.webUrl}
+          filesCount={files.length}
+          progress={
+            deployProgress && deployProgress.provider === 'cloudflare'
+              ? {
+                  running: deployProgress.running,
+                  step: deployProgress.step,
+                  detail: deployProgress.detail,
+                  url: deployProgress.url,
+                  message: deployProgress.message,
+                  error: deployProgress.error,
+                }
+              : null
+          }
+          onPublish={handlePublishCloudflareFromModal}
+        />
+      )}
     </div>
   );
 }

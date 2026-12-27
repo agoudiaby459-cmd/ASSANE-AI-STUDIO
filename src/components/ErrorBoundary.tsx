@@ -1,4 +1,4 @@
-import React, { Component, type ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
@@ -30,19 +30,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0B0F19] text-slate-100 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-[#121827] border border-slate-800 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 text-rose-400">
+        <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-4">
+            <div className="flex items-center gap-3 text-rose-600">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 className="text-lg font-semibold">Incident d&apos;exécution détecté</h2>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Incident d&apos;exécution détecté
+              </h2>
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed break-words">
+            <p className="text-sm text-slate-600 leading-relaxed break-words">
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
               Réinitialiser la vue

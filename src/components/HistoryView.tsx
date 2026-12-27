@@ -158,14 +158,14 @@ export function HistoryView({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <div className="space-y-5 max-w-6xl mx-auto">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h2 className="font-display text-xl font-bold text-white">
+          <h2 className="font-display text-xl font-bold text-slate-900">
             Historique des discussions
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Retrouvez, renommez, exportez et reprenez toutes vos sessions de création ASSANE AI pour {project.name}.
+          <p className="text-sm text-slate-500 mt-1">
+            Retrouvez, renommez, exportez et reprenez toutes vos sessions de création Assane AI Studio pour {project.name}.
           </p>
         </div>
 
@@ -173,7 +173,7 @@ export function HistoryView({
           type="button"
           onClick={handleCreateAndOpen}
           disabled={busyId === 'new'}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-full transition-colors whitespace-nowrap shrink-0"
         >
           <MessageSquarePlus className="w-4 h-4" />
           <span>Nouvelle discussion</span>
@@ -182,8 +182,8 @@ export function HistoryView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[540px]">
         {/* Left Thread List */}
-        <div className="lg:col-span-5 bg-[#121827] border border-slate-800/80 rounded-xl overflow-hidden flex flex-col">
-          <div className="p-3 border-b border-slate-800 bg-[#0E1422]">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col shadow-xs">
+          <div className="p-3 border-b border-slate-200 bg-slate-50/60">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -191,16 +191,16 @@ export function HistoryView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Rechercher une discussion..."
-                className="w-full pl-8 pr-3 py-2 text-xs bg-[#0B0F19] border border-slate-800 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-full text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
               />
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60">
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
             {filteredConversations.length === 0 ? (
               <div className="p-8 text-center space-y-2">
-                <History className="w-6 h-6 text-slate-600 mx-auto" />
-                <p className="text-xs text-slate-400">
+                <History className="w-6 h-6 text-slate-300 mx-auto" />
+                <p className="text-xs text-slate-500">
                   Aucune discussion trouvée dans ce projet.
                 </p>
               </div>
@@ -213,7 +213,7 @@ export function HistoryView({
                     key={conv.id}
                     onClick={() => setSelectedConvId(conv.id)}
                     className={`px-4 py-3.5 cursor-pointer transition-colors ${
-                      isSelected ? 'bg-indigo-600/15 border-l-2 border-indigo-500' : 'hover:bg-slate-800/35'
+                      isSelected ? 'bg-indigo-50/70 border-l-2 border-indigo-600' : 'hover:bg-slate-50'
                     }`}
                   >
                     {isEditing ? (
@@ -230,13 +230,13 @@ export function HistoryView({
                             if (e.key === 'Escape') setEditingId(null);
                           }}
                           autoFocus
-                          className="flex-1 px-2.5 py-1.5 text-xs bg-[#0B0F19] border border-indigo-500 rounded-md text-white focus:outline-none"
+                          className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-indigo-400 rounded-md text-slate-900 focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => handleSaveRename(conv.id)}
                           disabled={busyId === conv.id}
-                          className="p-1.5 text-emerald-400 hover:text-emerald-300"
+                          className="p-1.5 text-emerald-600 hover:text-emerald-800"
                           title="Enregistrer"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -244,7 +244,7 @@ export function HistoryView({
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="p-1.5 text-slate-400 hover:text-white"
+                          className="p-1.5 text-slate-400 hover:text-slate-900"
                           title="Annuler"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -253,9 +253,9 @@ export function HistoryView({
                     ) : (
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 space-y-1">
-                          <p className="text-sm font-medium text-white truncate">{conv.title}</p>
-                          <div className="flex items-center gap-2 text-[11px] text-slate-400 tabular-nums">
-                            <span className="font-mono text-indigo-300">{conv.agentMode}</span>
+                          <p className="text-sm font-medium text-slate-900 truncate">{conv.title}</p>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
+                            <span className="font-mono text-indigo-600">{conv.agentMode}</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatFirestoreDate(conv.updatedAt || conv.createdAt)}</span>
                           </div>
@@ -272,7 +272,7 @@ export function HistoryView({
                               setEditingTitle(conv.title);
                             }}
                             title="Renommer"
-                            className="p-1.5 text-slate-400 hover:text-white rounded-md hover:bg-slate-800/60"
+                            className="p-1.5 text-slate-400 hover:text-slate-900 rounded-md hover:bg-slate-200/70"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -281,7 +281,7 @@ export function HistoryView({
                             onClick={() => handleDelete(conv.id)}
                             disabled={busyId === conv.id}
                             title="Supprimer"
-                            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-md hover:bg-slate-800/60"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -296,15 +296,15 @@ export function HistoryView({
         </div>
 
         {/* Right Transcript Preview */}
-        <div className="lg:col-span-7 bg-[#121827] border border-slate-800/80 rounded-xl overflow-hidden flex flex-col">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col shadow-xs">
           {selectedConversation ? (
             <>
-              <div className="px-5 py-3.5 border-b border-slate-800 bg-[#0E1422] flex flex-wrap items-center justify-between gap-3">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <h3 className="font-display text-sm font-semibold text-white truncate">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 truncate">
                     {selectedConversation.title}
                   </h3>
-                  <p className="text-xs text-slate-400 tabular-nums">
+                  <p className="text-xs text-slate-500 tabular-nums">
                     {previewMessages.length} message(s) enregistré(s)
                   </p>
                 </div>
@@ -314,7 +314,7 @@ export function HistoryView({
                     type="button"
                     onClick={handleExportMarkdown}
                     disabled={previewMessages.length === 0}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-lg disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-full disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Exporter (.md)</span>
@@ -323,7 +323,7 @@ export function HistoryView({
                   <button
                     type="button"
                     onClick={() => onResumeConversation(selectedConversation.id)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-full"
                   >
                     <span>Ouvrir dans Chat IA</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -331,13 +331,13 @@ export function HistoryView({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#0B0F19]/60 max-h-[540px]">
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#F8FAFC] max-h-[540px]">
                 {loadingPreview ? (
-                  <div className="py-12 text-center text-xs text-slate-400">
+                  <div className="py-12 text-center text-xs text-slate-500">
                     Chargement des échanges...
                   </div>
                 ) : previewMessages.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-slate-400">
+                  <div className="py-12 text-center text-xs text-slate-500">
                     Aucun message dans cette discussion pour le moment.
                   </div>
                 ) : (
@@ -347,19 +347,19 @@ export function HistoryView({
                       className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       {msg.role !== 'user' && (
-                        <div className="w-7 h-7 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center shrink-0 mt-0.5">
-                          <Bot className="w-4 h-4 text-indigo-400" />
+                        <div className="w-7 h-7 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0 mt-0.5">
+                          <Bot className="w-4 h-4 text-indigo-600" />
                         </div>
                       )}
 
                       <div
-                        className={`max-w-[85%] rounded-xl px-4 py-3 text-xs leading-relaxed space-y-1.5 ${
+                        className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed space-y-1.5 ${
                           msg.role === 'user'
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-[#121827] border border-slate-800 text-slate-200'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white border border-slate-200 text-slate-800 shadow-xs'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-3 text-[11px] opacity-75">
+                        <div className="flex items-center justify-between gap-3 text-[11px] opacity-70">
                           <span className="font-medium">
                             {msg.role === 'user' ? 'Vous' : msg.agent || 'ASSANE AI'}
                           </span>
@@ -371,8 +371,8 @@ export function HistoryView({
                       </div>
 
                       {msg.role === 'user' && (
-                        <div className="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center shrink-0 mt-0.5">
-                          <UserIcon className="w-4 h-4 text-slate-300" />
+                        <div className="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center shrink-0 mt-0.5">
+                          <UserIcon className="w-4 h-4 text-slate-700" />
                         </div>
                       )}
                     </div>
@@ -381,7 +381,7 @@ export function HistoryView({
               </div>
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center p-10 text-sm text-slate-400">
+            <div className="flex-1 flex items-center justify-center p-10 text-sm text-slate-500">
               Sélectionnez ou créez une discussion pour consulter son historique.
             </div>
           )}

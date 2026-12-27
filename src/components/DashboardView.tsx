@@ -54,13 +54,13 @@ function formatUptime(sec: number): string {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  deployed: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  active: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  ready: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-  building: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  draft: 'bg-slate-700/40 text-slate-300 border-slate-600/40',
-  suspended: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  error: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  deployed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  ready: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  building: 'bg-sky-50 text-sky-700 border-sky-200',
+  draft: 'bg-slate-100 text-slate-600 border-slate-200',
+  suspended: 'bg-amber-50 text-amber-800 border-amber-200',
+  error: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -104,12 +104,12 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
+          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
             Tableau de bord ASSANE AI HOSTING
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-slate-600 mt-1">
             Vue globale de vos projets, sites publiés sur Google Cloud, opérations et ressources en temps réel.
           </p>
         </div>
@@ -117,15 +117,15 @@ export function DashboardView({
           <button
             type="button"
             onClick={onRefreshResources}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#121827] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-full shadow-xs"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+            <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
             <span>Actualiser</span>
           </button>
           <button
             type="button"
             onClick={onOpenHosting}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-full"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>Ouvrir Hosting</span>
@@ -135,48 +135,48 @@ export function DashboardView({
 
       {/* KPI Metrics Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Projets</span>
-            <FolderKanban className="w-4 h-4 text-indigo-400" />
+            <FolderKanban className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{projects.length}</div>
+          <div className="text-2xl font-bold text-slate-900 tabular-nums">{projects.length}</div>
           <div className="text-[11px] text-slate-500">{inProgressCount} en cours</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Sites actifs</span>
-            <Globe className="w-4 h-4 text-emerald-400" />
+            <Globe className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{activeSitesCount}</div>
-          <div className="text-[11px] text-amber-400/90">{suspendedSitesCount} suspendu(s)</div>
+          <div className="text-2xl font-bold text-slate-900 tabular-nums">{activeSitesCount}</div>
+          <div className="text-[11px] text-amber-700">{suspendedSitesCount} suspendu(s)</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Déploiements</span>
-            <Rocket className="w-4 h-4 text-sky-400" />
+            <Rocket className="w-4 h-4 text-sky-600" />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{deployOpsCount}</div>
+          <div className="text-2xl font-bold text-slate-900 tabular-nums">{deployOpsCount}</div>
           <div className="text-[11px] text-slate-500">Cloud Run HTTPS</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Erreurs</span>
-            <AlertCircle className={`w-4 h-4 ${errorOpsCount > 0 ? 'text-rose-400' : 'text-emerald-400'}`} />
+            <AlertCircle className={`w-4 h-4 ${errorOpsCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`} />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{errorOpsCount}</div>
+          <div className="text-2xl font-bold text-slate-900 tabular-nums">{errorOpsCount}</div>
           <div className="text-[11px] text-slate-500">Projet actif</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Stockage</span>
-            <HardDrive className="w-4 h-4 text-violet-400" />
+            <HardDrive className="w-4 h-4 text-violet-600" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums">
+          <div className="text-xl font-bold text-slate-900 tabular-nums">
             {resources ? formatBytes(resources.workspaceBytes + resources.publishedBytes) : '—'}
           </div>
           <div className="text-[11px] text-slate-500">
@@ -184,12 +184,12 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#101626] border border-slate-800/90 space-y-1.5">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>Serveur</span>
-            <Cpu className="w-4 h-4 text-cyan-400" />
+            <Cpu className="w-4 h-4 text-sky-600" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums">
+          <div className="text-xl font-bold text-slate-900 tabular-nums">
             {resources ? `${resources.heapUsedMb} Mo` : '—'}
           </div>
           <div className="text-[11px] text-slate-500">
@@ -199,18 +199,18 @@ export function DashboardView({
       </div>
 
       {/* Projects Management Table */}
-      <section className="rounded-xl bg-[#101626] border border-slate-800/90 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+      <section className="rounded-2xl bg-white border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <FolderKanban className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-white">
+            <FolderKanban className="w-4 h-4 text-indigo-600" />
+            <h2 className="text-sm font-semibold text-slate-900">
               Projets &amp; commandes rapides ({projects.length})
             </h2>
           </div>
           <button
             type="button"
             onClick={() => onOpenProjectManager(activeProjectId || projects[0]?.id || '')}
-            className="text-xs text-indigo-400 hover:text-indigo-300"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
           >
             Ouvrir le gestionnaire →
           </button>
@@ -219,7 +219,7 @@ export function DashboardView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-800/80 bg-[#0C111E] text-slate-400">
+              <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
                 <th className="py-2.5 px-4 font-medium">Projet</th>
                 <th className="py-2.5 px-3 font-medium">Statut</th>
                 <th className="py-2.5 px-3 font-medium">Fichiers</th>
@@ -227,10 +227,10 @@ export function DashboardView({
                 <th className="py-2.5 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-slate-100">
               {projects.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-400">
+                  <td colSpan={5} className="py-8 text-center text-slate-500">
                     Aucun projet enregistré.
                   </td>
                 </tr>
@@ -241,13 +241,13 @@ export function DashboardView({
                   return (
                     <tr
                       key={p.id}
-                      className={`hover:bg-slate-800/25 transition-colors ${
-                        p.id === activeProjectId ? 'bg-indigo-600/5' : ''
+                      className={`hover:bg-slate-50 transition-colors ${
+                        p.id === activeProjectId ? 'bg-indigo-50/40' : ''
                       }`}
                     >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{p.name}</div>
-                        <div className="text-[11px] font-mono text-slate-400">{p.slug}</div>
+                        <div className="font-semibold text-slate-900">{p.name}</div>
+                        <div className="text-[11px] font-mono text-slate-500">{p.slug}</div>
                       </td>
                       <td className="py-3 px-3">
                         <span
@@ -258,7 +258,7 @@ export function DashboardView({
                           {STATUS_LABELS[displayStatus] || displayStatus}
                         </span>
                       </td>
-                      <td className="py-3 px-3 font-mono text-slate-300 tabular-nums">
+                      <td className="py-3 px-3 font-mono text-slate-700 tabular-nums">
                         {p.fileCount} · {p.tableCount} tbl
                       </td>
                       <td className="py-3 px-3">
@@ -267,13 +267,13 @@ export function DashboardView({
                             href={site?.url || p.webUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-indigo-300 hover:text-indigo-200 max-w-[220px] truncate"
+                            className="inline-flex items-center gap-1 font-mono text-indigo-600 hover:text-indigo-800 max-w-[220px] truncate"
                           >
                             <span className="truncate">{site?.url || p.webUrl}</span>
                             <ExternalLink className="w-3 h-3 shrink-0" />
                           </a>
                         ) : (
-                          <span className="text-slate-500">Non publié</span>
+                          <span className="text-slate-400">Non publié</span>
                         )}
                       </td>
                       <td className="py-3 px-4">
@@ -282,25 +282,25 @@ export function DashboardView({
                             type="button"
                             onClick={() => onOpenProjectChat(p.id)}
                             title="Ouvrir Chat IA"
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded"
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg"
                           >
-                            <Bot className="w-3 h-3 text-indigo-400" />
+                            <Bot className="w-3 h-3 text-indigo-600" />
                             <span>Chat</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onOpenProjectManager(p.id)}
                             title="Gérer fichiers et versions"
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded"
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg"
                           >
-                            <Wrench className="w-3 h-3 text-sky-400" />
+                            <Wrench className="w-3 h-3 text-sky-600" />
                             <span>Gérer</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onRunQuickTool(p.id, 'test')}
                             title="Lancer un test DOM/Syntaxe"
-                            className="px-2 py-1 bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded"
+                            className="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg"
                           >
                             Tester
                           </button>
@@ -308,14 +308,14 @@ export function DashboardView({
                             type="button"
                             onClick={() => onRunQuickTool(p.id, 'build')}
                             title="Compiler le projet"
-                            className="px-2 py-1 bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-slate-200 rounded"
+                            className="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg"
                           >
                             Build
                           </button>
                           <button
                             type="button"
                             onClick={() => onPublishProject(p.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded font-medium"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-lg font-medium"
                           >
                             <Rocket className="w-3 h-3" />
                             <span>{site ? 'Redéployer' : 'Publier'}</span>
@@ -325,10 +325,10 @@ export function DashboardView({
                               type="button"
                               onClick={() => onToggleSiteStatus(site)}
                               title={site.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
-                              className={`p-1 rounded border ${
+                              className={`p-1 rounded-lg border ${
                                 site.status === 'suspended'
-                                  ? 'bg-emerald-950/50 border-emerald-700 text-emerald-300'
-                                  : 'bg-amber-950/40 border-amber-700/70 text-amber-300'
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                  : 'bg-amber-50 border-amber-200 text-amber-700'
                               }`}
                             >
                               {site.status === 'suspended' ? (
@@ -351,35 +351,35 @@ export function DashboardView({
 
       {/* Bottom Split: Recent Operations & API/Security Overview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 rounded-xl bg-[#101626] border border-slate-800/90 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-800 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-white">Historique des opérations récentes</h2>
+        <div className="lg:col-span-7 rounded-2xl bg-white border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-emerald-600" />
+            <h2 className="text-sm font-semibold text-slate-900">Historique des opérations récentes</h2>
           </div>
-          <div className="divide-y divide-slate-800/60 max-h-72 overflow-y-auto">
+          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
             {operations.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-400">
+              <div className="p-6 text-center text-xs text-slate-500">
                 Aucune opération enregistrée pour le projet actif.
               </div>
             ) : (
               operations.slice(0, 10).map((op) => (
-                <div key={op.id} className="px-5 py-3 flex items-start justify-between gap-3">
+                <div key={op.id} className="px-5 py-3 flex items-start justify-between gap-3 hover:bg-slate-50">
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-2">
                       <Terminal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="text-xs font-medium text-white truncate">{op.summary}</span>
+                      <span className="text-xs font-medium text-slate-900 truncate">{op.summary}</span>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-400 truncate">
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
                       {op.kind} · v{op.version}
                     </div>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase shrink-0 border ${
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase shrink-0 border ${
                       op.status === 'success'
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : op.status === 'error'
-                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                          : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-sky-50 text-sky-700 border-sky-200'
                     }`}
                   >
                     {op.status}
@@ -390,36 +390,36 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="lg:col-span-5 rounded-xl bg-[#101626] border border-slate-800/90 p-5 space-y-4">
+        <div className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 shadow-xs p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-400" />
-              <h2 className="text-sm font-semibold text-white">Sécurité &amp; Intégrations</h2>
+              <ShieldCheck className="w-4 h-4 text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-900">Sécurité &amp; Intégrations</h2>
             </div>
             <button
               type="button"
               onClick={onOpenApis}
-              className="text-xs text-indigo-400 hover:text-indigo-300"
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
             >
               Gérer les API →
             </button>
           </div>
           <div className="space-y-2.5 text-xs">
-            <div className="p-3 rounded-lg bg-[#0B0F19] border border-slate-800 flex items-center justify-between">
-              <span className="text-slate-300">Moteurs IA principaux (verrouillés)</span>
-              <span className="text-emerald-400 font-semibold">Actifs</span>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <span className="text-slate-700">Moteurs IA principaux (verrouillés)</span>
+              <span className="text-emerald-700 font-semibold">Actifs</span>
             </div>
-            <div className="p-3 rounded-lg bg-[#0B0F19] border border-slate-800 flex items-center justify-between">
-              <span className="text-slate-300">Isolation utilisateurs &amp; workspaces</span>
-              <span className="text-emerald-400 font-semibold">Activée</span>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <span className="text-slate-700">Isolation utilisateurs &amp; workspaces</span>
+              <span className="text-emerald-700 font-semibold">Activée</span>
             </div>
-            <div className="p-3 rounded-lg bg-[#0B0F19] border border-slate-800 flex items-center justify-between">
-              <span className="text-slate-300">API personnalisées enregistrées</span>
-              <span className="text-white font-mono font-semibold">{apiConnections.length}</span>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <span className="text-slate-700">API personnalisées enregistrées</span>
+              <span className="text-slate-900 font-mono font-semibold">{apiConnections.length}</span>
             </div>
-            <div className="p-3 rounded-lg bg-[#0B0F19] border border-slate-800 flex items-center justify-between">
-              <span className="text-slate-300">URL techniques Google Cloud</span>
-              <span className="text-sky-300 font-medium">HTTPS Actif</span>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <span className="text-slate-700">URL techniques Google Cloud</span>
+              <span className="text-sky-700 font-medium">HTTPS Actif</span>
             </div>
           </div>
         </div>

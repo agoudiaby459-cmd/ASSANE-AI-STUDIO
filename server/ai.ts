@@ -65,22 +65,29 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isQuotaOrTransientError(err: unknown): boolean {
+export function isQuotaOrTransientError(err: unknown): boolean {
   const name = err instanceof Error ? err.name : '';
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
   return (
     name === 'AbortError' ||
     name === 'TimeoutError' ||
     msg.includes('aborted') ||
     msg.includes('timeout') ||
+    msg.includes('timed out') ||
     msg.includes('429') ||
+    msg.includes('1305') ||
     msg.includes('503') ||
     msg.includes('502') ||
     msg.includes('504') ||
-    msg.includes('UNAVAILABLE') ||
+    msg.includes('overloaded') ||
+    msg.includes('rate limit') ||
+    msg.includes('unavailable') ||
     msg.includes('high demand') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('quota')
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed')
   );
 }
 
@@ -110,62 +117,72 @@ async function callZaiJsonRaw(systemPrompt: string, userPrompt: string): Promise
   let lastErrMsg = '';
 
   for (const model of candidateModels) {
-    let response: Response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 16384,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          response_format: { type: 'json_object' },
-          temperature: 0.25,
-        }),
-        signal: AbortSignal.timeout(180000),
-      });
-    } catch (fetchErr) {
-      lastStatus = 504;
-      lastErrMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-      continue;
-    }
-
-    if (response.ok) {
-      const data = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-      };
-      const content = data.choices?.[0]?.message?.content?.trim();
-      if (content) {
-        return extractJsonFromText(content);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 16384,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            response_format: { type: 'json_object' },
+            temperature: 0.25,
+          }),
+          signal: AbortSignal.timeout(65_000),
+        });
+      } catch (fetchErr) {
+        lastStatus = 504;
+        lastErrMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+        if (attempt === 0) {
+          await sleep(1200);
+          continue;
+        }
+        break;
       }
-      lastErrMsg = 'Réponse vide reçue.';
-      continue;
-    }
 
-    lastStatus = response.status;
-    const errText = await response.text();
-    lastErrMsg = `HTTP ${response.status}: ${errText.slice(0, 180)}`;
+      if (response.ok) {
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+        };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) {
+          return extractJsonFromText(content);
+        }
+        lastErrMsg = 'Réponse vide reçue.';
+        break;
+      }
 
-    // Retry alternate GLM model only on unknown model code 1211
-    if (response.status === 400 && (errText.includes('1211') || errText.includes('model_not_found'))) {
-      continue;
+      lastStatus = response.status;
+      const errText = await response.text();
+      lastErrMsg = `HTTP ${response.status}: ${errText.slice(0, 180)}`;
+
+      if (response.status === 400 && (errText.includes('1211') || errText.includes('model_not_found'))) {
+        break;
+      }
+      if (response.status === 429 || response.status === 503 || response.status === 502 || response.status === 504 || errText.includes('1305')) {
+        if (attempt === 0) {
+          await sleep(1500);
+          continue;
+        }
+        // Move to alternate model or let caller fail over to Gemini
+        break;
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('Clé serveur ASSANE Flash non autorisée.');
+      }
+      throw new Error(`Erreur moteur ASSANE Flash (${response.status})`);
     }
-    if (response.status === 429 || response.status === 503) {
-      throw new Error(`429/503 limite de requêtes sur ASSANE Flash (${lastErrMsg})`);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('Clé serveur ASSANE Flash non autorisée.');
-    }
-    throw new Error(`Erreur moteur ASSANE Flash (${response.status})`);
   }
 
-  throw new Error(`Moteur ASSANE Flash indisponible (${lastStatus}: ${lastErrMsg})`);
+  throw new Error(`Moteur ASSANE Flash temporairement surchargé (${lastStatus}: ${lastErrMsg})`);
 }
 
 async function callGeminiJsonRaw(
@@ -188,7 +205,7 @@ async function callGeminiJsonRaw(
             maxOutputTokens: 65536,
             responseMimeType: 'application/json',
             responseSchema,
-            abortSignal: AbortSignal.timeout(180000),
+            abortSignal: AbortSignal.timeout(75_000),
           },
         });
         if (response.text) {
@@ -198,7 +215,7 @@ async function callGeminiJsonRaw(
       } catch (err) {
         lastErr = err;
         if (isQuotaOrTransientError(err)) {
-          await sleep(600 * (attempt + 1));
+          await sleep(900 * (attempt + 1));
           continue;
         }
         throw err;
@@ -780,11 +797,12 @@ Réponds en JSON : { "matches": boolean, "analysis": string, "missingItems": str
       analysis: String(data.analysis || 'Inspection terminée.'),
       missingItems: Array.isArray(data.missingItems) ? data.missingItems.map(String) : [],
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erreur inconnue';
     return {
-      matches: true,
-      analysis: 'Inspection des fichiers générés terminée.',
-      missingItems: [],
+      matches: false,
+      analysis: `Inspection automatique non effectuée (${msg.slice(0, 120)}). Vérifiez les fichiers manuellement.`,
+      missingItems: ['Vérification qualité automatique interrompue'],
     };
   }
 }
@@ -1313,4 +1331,262 @@ Retourne UNIQUEMENT un objet JSON valide de la forme :
     },
   };
 }
+
+export interface ChatTurnMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export function stripAiSymbols(raw: string): string {
+  return raw
+    .replace(/```[a-zA-Z0-9_-]*\n?/g, '')
+    .replace(/```/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s*[-*•●▸▹►✓✗✔✘]\s+/gm, '')
+    .replace(/^\s*>\s+/gm, '')
+    .replace(/[✓✗✔✘▸▹►●★☆✨🚀🔥💡🎯✅❌⚡🛠️📦📁📄]/g, '')
+    .replace(/[—–]/g, '-')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const NO_SYMBOLS_RULE = `Règle de style obligatoire : écris uniquement en texte simple et naturel, sans symboles de formatage ni décorations. Interdiction d'utiliser **, *, ###, \`, \`\`\`, >, —, •, ✓, ✗ ou des emojis.`;
+
+export async function runConversationalChat(input: {
+  message: string;
+  history?: ChatTurnMessage[];
+  preferredEngine?: PreferredAiEngine;
+  projectName?: string;
+}): Promise<{ reply: string; engineUsed: string }> {
+  const status = getAiEngineStatus(input.preferredEngine || 'auto');
+  if (status.activeEngine === 'none') {
+    throw new Error('Aucun moteur ASSANE AI configuré côté serveur.');
+  }
+
+  const safeHistory = (Array.isArray(input.history) ? input.history : [])
+    .filter(
+      (m) =>
+        m &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        m.content.trim().length > 0
+    )
+    .slice(-12);
+
+  const systemPrompt = `${ASSANE_CREATOR_INSTRUCTION}
+
+Mode actuel : DISCUSSION (conversation libre).
+- Réponds naturellement, clairement et de manière utile en français.
+- ${NO_SYMBOLS_RULE}
+- N'exécute aucun outil, ne prétends pas modifier de fichiers, lancer de commandes ni déployer de projet.
+- Si l'utilisateur demande d'inspecter, créer, modifier, tester, compiler ou déployer un projet réel, indique-lui simplement qu'il peut basculer sur le mode Agent Run.
+${input.projectName ? `Contexte : projet actif ${input.projectName}.` : ''}`;
+
+  const tryZai = async (): Promise<{ reply: string; engineUsed: string }> => {
+    const apiKey = process.env.ZAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('ASSANE Flash non configuré.');
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...safeHistory.map((m) => ({ role: m.role, content: m.content.slice(0, 4000) })),
+      { role: 'user', content: input.message.trim().slice(0, 8000) },
+    ];
+    const resp = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'glm-4.5-flash',
+        temperature: 0.5,
+        messages,
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error(`Erreur ASSANE Flash (HTTP ${resp.status}).`);
+    }
+    const data = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const reply = stripAiSymbols(data.choices?.[0]?.message?.content?.trim() || '');
+    if (!reply) throw new Error('Réponse vide de ASSANE Flash.');
+    return { reply, engineUsed: 'ASSANE AI Flash' };
+  };
+
+  const tryGemini = async (): Promise<{ reply: string; engineUsed: string }> => {
+    const ai = getGeminiClient();
+    const contents = [
+      ...safeHistory.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content.slice(0, 4000) }],
+      })),
+      { role: 'user', parts: [{ text: input.message.trim().slice(0, 8000) }] },
+    ];
+    const models = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+    let lastErr: unknown = null;
+    for (const model of models) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction: systemPrompt,
+            temperature: 0.5,
+          },
+        });
+        const reply = stripAiSymbols((response.text || '').trim());
+        if (reply) return { reply, engineUsed: 'ASSANE AI Core' };
+      } catch (err) {
+        lastErr = err;
+        if (!isQuotaOrTransientError(err)) throw err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Réponse vide de ASSANE AI Core.');
+  };
+
+  if (status.activeEngine === 'assane-engine-a') {
+    try {
+      return await tryZai();
+    } catch (err) {
+      if (status.geminiConfigured) return await tryGemini();
+      throw err;
+    }
+  }
+  try {
+    return await tryGemini();
+  } catch (err) {
+    if (status.zaiConfigured) return await tryZai();
+    throw err;
+  }
+}
+
+export async function runRawCodeLoopTurn(input: {
+  systemPrompt: string;
+  projectFiles: Record<string, string>;
+  userRequest: string;
+  preferredEngine?: PreferredAiEngine;
+  iteration?: number;
+}): Promise<{ rawText: string; engineUsed: string }> {
+  const status = getAiEngineStatus(input.preferredEngine || 'auto');
+  if (status.activeEngine === 'none') {
+    throw new Error('Aucun moteur ASSANE AI configuré côté serveur.');
+  }
+
+  const iteration = Math.max(1, Math.min(5, Number(input.iteration) || 1));
+  const safeFiles = Object.entries(input.projectFiles || {}).filter(
+    ([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string'
+  );
+
+  // Build the single-source-of-truth project snapshot re-injected every turn
+  const projectSnapshot =
+    safeFiles.length > 0
+      ? safeFiles
+          .slice(0, 24)
+          .map(([filePath, content]) => {
+            const ext = (filePath.split('.').pop() || 'txt').toLowerCase();
+            const lang =
+              ext === 'htm' || ext === 'html'
+                ? 'html'
+                : ext === 'css'
+                  ? 'css'
+                  : ext === 'mjs' || ext === 'cjs' || ext === 'js'
+                    ? 'js'
+                    : ext === 'json'
+                      ? 'json'
+                      : ext === 'svg'
+                        ? 'svg'
+                        : 'txt';
+            return `\`\`\`${lang} ${filePath}\n${content.slice(0, 32000)}\n\`\`\``;
+          })
+          .join('\n\n')
+      : '(Projet vide : crée tous les fichiers complets nécessaires.)';
+
+  const composedUserMessage = `État actuel du projet (source de vérité complète) :\n\n${projectSnapshot}\n\nDemande (tour ${iteration}/3) :\n${input.userRequest.trim().slice(0, 12000)}`;
+
+  const systemPrompt = input.systemPrompt.trim().slice(0, 8000);
+
+  const tryZai = async (): Promise<{ rawText: string; engineUsed: string }> => {
+    const apiKey = process.env.ZAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('ASSANE Flash non configuré.');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 55_000);
+    try {
+      const resp = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: iteration >= 2 ? 'glm-4.7-flash' : 'glm-4.5-flash',
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: composedUserMessage },
+          ],
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Erreur ASSANE Flash (HTTP ${resp.status}).`);
+      }
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawText = (data.choices?.[0]?.message?.content || '').trim();
+      if (!rawText) throw new Error('Réponse vide de ASSANE Flash.');
+      return { rawText, engineUsed: 'ASSANE AI Flash' };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const tryGemini = async (): Promise<{ rawText: string; engineUsed: string }> => {
+    const ai = getGeminiClient();
+    const models =
+      iteration >= 2
+        ? ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+        : ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+    let lastErr: unknown = null;
+    for (const model of models) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: composedUserMessage }] }],
+          config: {
+            systemInstruction: systemPrompt,
+            temperature: 0.2,
+          },
+        });
+        const rawText = (response.text || '').trim();
+        if (rawText) return { rawText, engineUsed: 'ASSANE AI Core' };
+      } catch (err) {
+        lastErr = err;
+        if (!isQuotaOrTransientError(err)) throw err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Réponse vide de ASSANE AI Core.');
+  };
+
+  if (status.activeEngine === 'assane-engine-a') {
+    try {
+      return await tryZai();
+    } catch (err) {
+      if (status.geminiConfigured) return await tryGemini();
+      throw err;
+    }
+  }
+  try {
+    return await tryGemini();
+  } catch (err) {
+    if (status.zaiConfigured) return await tryZai();
+    throw err;
+  }
+}
+
 

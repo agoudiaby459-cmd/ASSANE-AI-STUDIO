@@ -13,11 +13,23 @@ interface BrandStudioProps {
   project: Project;
   branding: ProjectBranding | null;
   preferredEngine: PreferredAiEngine;
+  onOpenImageStudio?: () => void;
   onSaveBrandingAndFiles: (
     nextBranding: Omit<ProjectBranding, 'ownerId' | 'projectId' | 'createdAt' | 'updatedAt'>,
     generatedFiles: Array<{ path: string; language: string; content: string }>
   ) => Promise<void>;
 }
+
+const BRAND_ASSET_OPTIONS: Array<{ id: string; label: string; kind: 'vector' | 'raster' | 'config' }> = [
+  { id: 'logo.svg', label: 'logo.svg', kind: 'vector' },
+  { id: 'favicon.svg', label: 'favicon.svg', kind: 'vector' },
+  { id: 'logo.png', label: 'logo.png', kind: 'raster' },
+  { id: 'favicon.ico', label: 'favicon.ico', kind: 'raster' },
+  { id: 'apple-touch-icon.png', label: 'apple-touch-icon.png', kind: 'raster' },
+  { id: 'icon-192.png', label: 'icon-192.png', kind: 'raster' },
+  { id: 'icon-512.png', label: 'icon-512.png', kind: 'raster' },
+  { id: 'manifest.webmanifest', label: 'manifest.webmanifest', kind: 'config' },
+];
 
 const ICON_STYLES: Array<{ id: IconStyle; label: string }> = [
   { id: 'geometric', label: 'Géométrique' },
@@ -30,14 +42,25 @@ export function BrandStudio({
   project,
   branding,
   preferredEngine,
+  onOpenImageStudio,
   onSaveBrandingAndFiles,
 }: BrandStudioProps) {
   const [appName, setAppName] = useState(branding?.appName || project.name);
-  const [tagline, setTagline] = useState(branding?.tagline || project.description || 'Application Web & Android');
+  const [tagline, setTagline] = useState(branding?.tagline || project.description || 'Application Web moderne');
   const [primaryColor, setPrimaryColor] = useState(branding?.primaryColor || '#6366F1');
   const [secondaryColor, setSecondaryColor] = useState(branding?.secondaryColor || '#3B82F6');
   const [backgroundColor, setBackgroundColor] = useState(branding?.backgroundColor || '#0B0F19');
   const [iconStyle, setIconStyle] = useState<IconStyle>(branding?.iconStyle || 'geometric');
+  const [themeVariant, setThemeVariant] = useState<'dark' | 'light'>('dark');
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([
+    'logo.svg',
+    'favicon.svg',
+    'favicon.ico',
+    'apple-touch-icon.png',
+    'icon-192.png',
+    'icon-512.png',
+    'manifest.webmanifest',
+  ]);
   const [logoSvg, setLogoSvg] = useState(
     branding?.logoSvg ||
       buildClientDefaultLogoSvg(project.name, '#6366F1', '#3B82F6', '#0B0F19', 'geometric')
@@ -47,6 +70,13 @@ export function BrandStudio({
   const [aiBusy, setAiBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const effectiveBg = themeVariant === 'light' ? '#FFFFFF' : backgroundColor;
+  const toggleAssetFile = (id: string) => {
+    setSelectedFiles((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const handleStyleRegenerate = (nextStyle: IconStyle) => {
     setIconStyle(nextStyle);
@@ -75,7 +105,7 @@ export function BrandStudio({
         return;
       }
       setCustomLogoDataUrl(resized);
-      setStatusMessage('Image personnalisée importée et prête pour le Web et Android.');
+      setStatusMessage('Image personnalisée importée et prête pour le Web et PWA.');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Erreur import image.');
     }
@@ -125,9 +155,9 @@ export function BrandStudio({
         },
         Array.isArray(data.files) ? data.files : []
       );
-      setStatusMessage(`Identité et ressources Web/Android générées via ${data.engineUsed}.`);
+      setStatusMessage('Identité vectorielle et ressources générées via ASSANE AI.');
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Erreur IA.');
+      setErrorMessage(err instanceof Error ? err.message : 'Erreur ASSANE AI.');
     } finally {
       setAiBusy(false);
     }
@@ -136,10 +166,14 @@ export function BrandStudio({
   const handleApplyAndSync = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
+    if (selectedFiles.length === 0) {
+      setErrorMessage('Sélectionnez au moins un fichier à générer.');
+      return;
+    }
     setBusy(true);
     try {
       const headers = await getAuthHeaders();
-      const resp = await fetch('/api/brand/build-assets', {
+      const resp = await fetch('/api/brand/build-selective', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -149,9 +183,9 @@ export function BrandStudio({
           secondaryColor,
           backgroundColor,
           iconStyle,
-          logoSvg,
-          packageId: project.packageId,
-          slug: project.slug,
+          variant: themeVariant,
+          selectedFiles,
+          logoSvgOverride: themeVariant === 'dark' ? logoSvg : undefined,
         }),
       });
       const data = await resp.json();
@@ -159,17 +193,24 @@ export function BrandStudio({
         throw new Error(data.error || 'Erreur génération des fichiers icônes.');
       }
 
-      const [png192, png512, apple180] = await Promise.all([
-        renderLogoToPngDataUrl(data.logoSvg, customLogoDataUrl, 192, backgroundColor),
-        renderLogoToPngDataUrl(data.logoSvg, customLogoDataUrl, 512, backgroundColor),
-        renderLogoToPngDataUrl(data.logoSvg, customLogoDataUrl, 180, backgroundColor),
-      ]);
-
-      const extraAssets = [
-        { path: 'public/icon-192.png.base64.txt', language: 'txt', content: png192 },
-        { path: 'public/icon-512.png.base64.txt', language: 'txt', content: png512 },
-        { path: 'public/apple-touch-icon.png.base64.txt', language: 'txt', content: apple180 },
-      ];
+      const activeSvg = data.logoSvg || logoSvg;
+      const extraAssets: Array<{ path: string; language: string; content: string }> = [];
+      if (selectedFiles.includes('icon-192.png')) {
+        const png192 = await renderLogoToPngDataUrl(activeSvg, customLogoDataUrl, 192, effectiveBg);
+        extraAssets.push({ path: 'public/icon-192.png.base64.txt', language: 'txt', content: png192 });
+      }
+      if (selectedFiles.includes('icon-512.png')) {
+        const png512 = await renderLogoToPngDataUrl(activeSvg, customLogoDataUrl, 512, effectiveBg);
+        extraAssets.push({ path: 'public/icon-512.png.base64.txt', language: 'txt', content: png512 });
+      }
+      if (selectedFiles.includes('apple-touch-icon.png')) {
+        const apple180 = await renderLogoToPngDataUrl(activeSvg, customLogoDataUrl, 180, effectiveBg);
+        extraAssets.push({ path: 'public/apple-touch-icon.png.base64.txt', language: 'txt', content: apple180 });
+      }
+      if (selectedFiles.includes('logo.png')) {
+        const logoPng = await renderLogoToPngDataUrl(activeSvg, customLogoDataUrl, 512, effectiveBg);
+        extraAssets.push({ path: 'public/logo.png.base64.txt', language: 'txt', content: logoPng });
+      }
 
       await onSaveBrandingAndFiles(
         {
@@ -179,13 +220,13 @@ export function BrandStudio({
           secondaryColor,
           backgroundColor,
           iconStyle,
-          logoSvg: data.logoSvg,
+          logoSvg: activeSvg,
           customLogoDataUrl,
         },
         [...(data.files || []), ...extraAssets]
       );
       setStatusMessage(
-        'Logo, favicon, manifeste PWA et ressources Android adaptatives enregistrés dans le projet.'
+        `${selectedFiles.length} ressource(s) sélectionnée(s) (${themeVariant === 'light' ? 'variante claire' : 'variante sombre'}) enregistrée(s) dans le projet.`
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Erreur enregistrement.');
@@ -222,32 +263,42 @@ export function BrandStudio({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h2 className="font-display text-xl font-bold text-white">
-            Studio d&apos;Identité Visuelle & Icônes Web / Android
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Studio d&apos;Identité Visuelle & Icônes Web / PWA
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Générez automatiquement le logo, favicon.ico, favicon.svg, apple-touch-icon.png, manifest.webmanifest et les ressources mipmap Android.
+          <p className="text-sm text-slate-600 mt-1">
+            Générez automatiquement le logo, favicon.ico, favicon.svg, apple-touch-icon.png et manifest.webmanifest pour votre site web.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenImageStudio && (
+            <button
+              type="button"
+              onClick={onOpenImageStudio}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-full transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Images IA (ASSANE Vision)</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleAiGenerateBrand}
             disabled={aiBusy || busy}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[#182032] hover:bg-slate-800 border border-slate-700 text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-full transition-colors whitespace-nowrap"
           >
-            <Sparkles className="w-4 h-4 text-indigo-400" />
-            <span>{aiBusy ? 'Création IA...' : 'Régénérer avec IA'}</span>
+            <Sparkles className="w-4 h-4 text-indigo-600" />
+            <span>{aiBusy ? 'Création IA...' : 'Régénérer SVG (ASSANE)'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleApplyAndSync}
             disabled={busy || aiBusy}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-full transition-colors whitespace-nowrap"
           >
             <Check className="w-4 h-4" />
             <span>{busy ? 'Synchronisation...' : 'Appliquer au projet'}</span>
@@ -256,46 +307,46 @@ export function BrandStudio({
       </div>
 
       {statusMessage && (
-        <div className="p-3.5 rounded-lg bg-emerald-950/50 border border-emerald-800/70 text-sm text-emerald-200">
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
           {statusMessage}
         </div>
       )}
       {errorMessage && (
-        <div className="p-3.5 rounded-lg bg-rose-950/50 border border-rose-800/70 text-sm text-rose-200">
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
           {errorMessage}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Controls Column */}
-        <div className="lg:col-span-7 bg-[#121827] border border-slate-800/80 rounded-xl p-6 space-y-5">
+        <div className="lg:col-span-7 bg-white border border-slate-200 shadow-xs rounded-2xl p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Nom de l&apos;application</span>
+              <span className="text-xs font-medium text-slate-700">Nom de l&apos;application</span>
               <input
                 type="text"
                 value={appName}
                 onChange={(e) => setAppName(e.target.value)}
                 onBlur={handleColorsOrNameRefresh}
-                className="w-full px-3 py-2 text-sm bg-[#0B0F19] border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-indigo-400 focus:bg-white"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Slogan / Tagline</span>
+              <span className="text-xs font-medium text-slate-700">Slogan / Tagline</span>
               <input
                 type="text"
                 value={tagline}
                 onChange={(e) => setTagline(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-[#0B0F19] border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-indigo-400 focus:bg-white"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-3 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Couleur primaire</span>
-              <div className="flex items-center gap-2 bg-[#0B0F19] border border-slate-800 rounded-lg px-2.5 py-1.5">
+              <span className="text-xs font-medium text-slate-700">Couleur primaire</span>
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
                 <input
                   type="color"
                   value={primaryColor}
@@ -305,13 +356,13 @@ export function BrandStudio({
                   onBlur={handleColorsOrNameRefresh}
                   className="w-6 h-6 bg-transparent border-0 cursor-pointer"
                 />
-                <span className="text-xs font-mono text-slate-300">{primaryColor}</span>
+                <span className="text-xs font-mono text-slate-700">{primaryColor}</span>
               </div>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Couleur secondaire</span>
-              <div className="flex items-center gap-2 bg-[#0B0F19] border border-slate-800 rounded-lg px-2.5 py-1.5">
+              <span className="text-xs font-medium text-slate-700">Couleur secondaire</span>
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
                 <input
                   type="color"
                   value={secondaryColor}
@@ -319,13 +370,13 @@ export function BrandStudio({
                   onBlur={handleColorsOrNameRefresh}
                   className="w-6 h-6 bg-transparent border-0 cursor-pointer"
                 />
-                <span className="text-xs font-mono text-slate-300">{secondaryColor}</span>
+                <span className="text-xs font-mono text-slate-700">{secondaryColor}</span>
               </div>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Arrière-plan</span>
-              <div className="flex items-center gap-2 bg-[#0B0F19] border border-slate-800 rounded-lg px-2.5 py-1.5">
+              <span className="text-xs font-medium text-slate-700">Arrière-plan</span>
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
                 <input
                   type="color"
                   value={backgroundColor}
@@ -333,23 +384,23 @@ export function BrandStudio({
                   onBlur={handleColorsOrNameRefresh}
                   className="w-6 h-6 bg-transparent border-0 cursor-pointer"
                 />
-                <span className="text-xs font-mono text-slate-300">{backgroundColor}</span>
+                <span className="text-xs font-mono text-slate-700">{backgroundColor}</span>
               </div>
             </label>
           </div>
 
           <div className="space-y-2">
-            <span className="text-xs font-medium text-slate-300">Style d&apos;icône vectorielle</span>
+            <span className="text-xs font-medium text-slate-700">Style d&apos;icône vectorielle (SVG gratuit instantané)</span>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {ICON_STYLES.map((style) => (
                 <button
                   key={style.id}
                   type="button"
                   onClick={() => handleStyleRegenerate(style.id)}
-                  className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors ${
+                  className={`px-3 py-2 text-xs font-medium rounded-xl border transition-colors ${
                     iconStyle === style.id && !customLogoDataUrl
-                      ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
-                      : 'bg-[#0B0F19] border-slate-800 text-slate-300 hover:border-slate-700'
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   {style.label}
@@ -358,9 +409,72 @@ export function BrandStudio({
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#0B0F19] hover:bg-slate-900 border border-slate-700 text-slate-200 rounded-lg cursor-pointer transition-colors">
-              <ImagePlus className="w-4 h-4 text-indigo-400" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-slate-700">Variante active</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setThemeVariant('dark')}
+                  className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-lg border ${
+                    themeVariant === 'dark'
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white border-slate-200 text-slate-700'
+                  }`}
+                >
+                  Sombre
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThemeVariant('light')}
+                  className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-lg border ${
+                    themeVariant === 'light'
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                      : 'bg-white border-slate-200 text-slate-700'
+                  }`}
+                >
+                  Claire
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1.5 text-[11px] text-slate-500 flex items-end">
+              <span>
+                Moteur vectoriel SVG (distinct des visuels raster générés dans ASSANE Vision).
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <span className="text-xs font-medium text-slate-700">
+              Fichiers à générer pour ce projet ({selectedFiles.length} sélectionné{selectedFiles.length > 1 ? 's' : ''})
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {BRAND_ASSET_OPTIONS.map((opt) => {
+                const checked = selectedFiles.includes(opt.id);
+                return (
+                  <label
+                    key={opt.id}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono cursor-pointer ${
+                      checked
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleAssetFile(opt.id)}
+                    />
+                    <span className="truncate">{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl cursor-pointer transition-colors">
+              <ImagePlus className="w-4 h-4 text-indigo-600" />
               <span>Importer une image personnalisée</span>
               <input type="file" accept="image/*" onChange={handleUploadImage} className="hidden" />
             </label>
@@ -368,7 +482,7 @@ export function BrandStudio({
             <button
               type="button"
               onClick={handleColorsOrNameRefresh}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white bg-[#0B0F19] border border-slate-800 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 border border-slate-200 rounded-xl"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Mettre à jour le SVG</span>
@@ -376,103 +490,103 @@ export function BrandStudio({
           </div>
 
           {/* Direct asset downloads */}
-          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <Palette className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <Palette className="w-3.5 h-3.5 text-indigo-600" />
               <span>Téléchargement direct des icônes générées</span>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => downloadAsset('svg')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 rounded-lg text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
                 favicon.svg
               </button>
               <button
                 type="button"
                 onClick={() => downloadAsset('ico')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 rounded-lg text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
                 favicon.ico
               </button>
               <button
                 type="button"
                 onClick={() => downloadAsset('apple')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 rounded-lg text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
                 apple-touch-icon.png
               </button>
               <button
                 type="button"
                 onClick={() => downloadAsset('android512')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 rounded-lg text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
                 ic_launcher_512.png
               </button>
             </div>
           </div>
         </div>
 
-        {/* Live Web & Android Icon Previews */}
+        {/* Live Web & PWA Icon Previews */}
         <div className="lg:col-span-5 space-y-5">
           {/* Web Browser Tab Preview */}
-          <div className="bg-[#121827] border border-slate-800/80 rounded-xl p-5 space-y-3">
-            <h3 className="text-xs font-semibold text-slate-300">Rendu Navigateur Web & PWA</h3>
-            <div className="bg-[#0B0F19] border border-slate-800 rounded-lg p-3 space-y-3">
-              <div className="flex items-center gap-2 bg-[#161E31] border border-slate-700/70 rounded-t-md px-3 py-1.5 max-w-[240px]">
+          <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 space-y-3">
+            <h3 className="text-xs font-semibold text-slate-700">Rendu Navigateur Web & PWA</h3>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-3">
+              <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-t-lg px-3 py-1.5 max-w-[240px]">
                 <BrandIconPreview
                   logoSvg={logoSvg}
                   customLogoDataUrl={customLogoDataUrl}
                   backgroundColor={backgroundColor}
                   sizeClass="w-4 h-4 rounded-sm"
                 />
-                <span className="text-xs text-slate-200 truncate">{appName}</span>
+                <span className="text-xs text-slate-800 truncate">{appName}</span>
               </div>
               <div className="flex items-center gap-4 pt-1">
                 <BrandIconPreview
                   logoSvg={logoSvg}
                   customLogoDataUrl={customLogoDataUrl}
                   backgroundColor={backgroundColor}
-                  sizeClass="w-14 h-14 rounded-xl border border-slate-700/70"
+                  sizeClass="w-14 h-14 rounded-xl border border-slate-200"
                 />
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">{appName}</p>
-                  <p className="text-xs text-slate-400 truncate">{tagline}</p>
-                  <p className="text-[11px] font-mono text-slate-500 mt-1">
-                    https://{project.slug}.assane.ai
+                  <p className="text-sm font-semibold text-slate-900 truncate">{appName}</p>
+                  <p className="text-xs text-slate-500 truncate">{tagline}</p>
+                  <p className="text-[11px] font-mono text-slate-400 mt-1">
+                    https://{project.slug}.pages.dev
                   </p>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Android Adaptive Icon + Splash Preview */}
-          <div className="bg-[#121827] border border-slate-800/80 rounded-xl p-5 space-y-4">
-            <h3 className="text-xs font-semibold text-slate-300">
-              Rendu Android Adaptive Icon & Splash Screen
+          {/* Social Share & PWA Icon Preview */}
+          <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 space-y-4">
+            <h3 className="text-xs font-semibold text-slate-700">
+              Rendu Icône PWA & Carte de Partage
             </h3>
             <div className="grid grid-cols-2 gap-4">
-              <div className="bg-[#0B0F19] border border-slate-800 rounded-xl p-4 flex flex-col items-center justify-center space-y-2">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center space-y-2">
                 <BrandIconPreview
                   logoSvg={logoSvg}
                   customLogoDataUrl={customLogoDataUrl}
                   backgroundColor={backgroundColor}
-                  sizeClass="w-16 h-16 rounded-full border border-slate-700"
+                  sizeClass="w-16 h-16 rounded-2xl border border-slate-200"
                 />
-                <span className="text-xs font-medium text-slate-200 truncate max-w-full">
+                <span className="text-xs font-medium text-slate-800 truncate max-w-full">
                   {appName}
                 </span>
-                <span className="text-[11px] text-slate-500 font-mono">ic_launcher_round</span>
+                <span className="text-[11px] text-slate-400 font-mono">icon-512.png</span>
               </div>
 
               <div
                 style={{ backgroundColor }}
-                className="border border-slate-800 rounded-xl p-4 flex flex-col items-center justify-center space-y-2 min-h-[140px]"
+                className="border border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center space-y-2 min-h-[140px]"
               >
                 <BrandIconPreview
                   logoSvg={logoSvg}
@@ -483,11 +597,11 @@ export function BrandStudio({
                 <span className="text-xs font-semibold text-white truncate max-w-full">
                   {appName}
                 </span>
-                <span className="text-[10px] text-slate-400 font-mono">splash.xml</span>
+                <span className="text-[10px] text-slate-300 font-mono">og-card</span>
               </div>
             </div>
-            <p className="text-xs font-mono text-slate-400 truncate">
-              Package Android : {project.packageId}
+            <p className="text-xs font-mono text-slate-500 truncate">
+              Identifiant site : {project.slug || project.packageId}
             </p>
           </div>
         </div>

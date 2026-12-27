@@ -275,6 +275,42 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCollaborativeMission(data, projectId, missionId) {
+      return data.keys().hasAll(['missionId', 'ownerId', 'projectId', 'userRequest', 'status', 'summary', 'detectedStack', 'installedRuntimes', 'missingRuntimes', 'playwrightAvailable', 'tasks', 'failedTasks', 'blockedTasks', 'executedChecks', 'untestedOrBlocked', 'repairAttempts', 'totalDurationMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['missionId', 'ownerId', 'projectId', 'userRequest', 'status', 'summary', 'detectedStack', 'installedRuntimes', 'missingRuntimes', 'playwrightAvailable', 'tasks', 'failedTasks', 'blockedTasks', 'executedChecks', 'untestedOrBlocked', 'repairAttempts', 'totalDurationMs', 'resumedFrom', 'createdAt', 'updatedAt'])
+        && isValidId(data.missionId)
+        && data.missionId == missionId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && data.userRequest is string && data.userRequest.size() >= 1 && data.userRequest.size() <= 4000
+        && data.status in ['running', 'completed', 'partial', 'failed', 'cancelled']
+        && data.summary is string && data.summary.size() <= 1500
+        && data.detectedStack is list && data.detectedStack.size() <= 20
+        && (data.detectedStack.size() == 0 || data.detectedStack[0] is string)
+        && data.installedRuntimes is list && data.installedRuntimes.size() <= 30
+        && (data.installedRuntimes.size() == 0 || data.installedRuntimes[0] is string)
+        && data.missingRuntimes is list && data.missingRuntimes.size() <= 30
+        && (data.missingRuntimes.size() == 0 || data.missingRuntimes[0] is string)
+        && data.playwrightAvailable is bool
+        && data.tasks is list && data.tasks.size() <= 30
+        && (data.tasks.size() == 0 || data.tasks[0] is map)
+        && data.failedTasks is list && data.failedTasks.size() <= 30
+        && (data.failedTasks.size() == 0 || data.failedTasks[0] is string)
+        && data.blockedTasks is list && data.blockedTasks.size() <= 30
+        && (data.blockedTasks.size() == 0 || data.blockedTasks[0] is string)
+        && data.executedChecks is list && data.executedChecks.size() <= 40
+        && (data.executedChecks.size() == 0 || data.executedChecks[0] is string)
+        && data.untestedOrBlocked is list && data.untestedOrBlocked.size() <= 40
+        && (data.untestedOrBlocked.size() == 0 || data.untestedOrBlocked[0] is string)
+        && data.repairAttempts is number && data.repairAttempts >= 0 && data.repairAttempts <= 10
+        && data.totalDurationMs is number && data.totalDurationMs >= 0 && data.totalDurationMs <= 600000
+        && (!('resumedFrom' in data) || (data.resumedFrom is string && data.resumedFrom.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /users/{userId} — strict owner-only PII isolation
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
@@ -654,6 +690,41 @@ service cloud.firestore {
           && isEmailVerified()
           && isValidId(projectId)
           && isValidId(operationId)
+          && existing().ownerId == request.auth.uid
+          && isProjectOwner(projectId);
+      }
+
+      // /projects/{projectId}/missions/{missionId}
+      match /missions/{missionId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(missionId) && isProjectOwner(projectId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(projectId)
+          && isValidId(missionId)
+          && isValidCollaborativeMission(incoming(), projectId, missionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isProjectOwner(projectId);
+        allow update: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(projectId)
+          && isValidId(missionId)
+          && isValidCollaborativeMission(incoming(), projectId, missionId)
+          && existing().ownerId == request.auth.uid
+          && existing().status == 'running'
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().missionId == existing().missionId
+          && incoming().userRequest == existing().userRequest
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'summary', 'detectedStack', 'installedRuntimes', 'missingRuntimes', 'playwrightAvailable', 'tasks', 'failedTasks', 'blockedTasks', 'executedChecks', 'untestedOrBlocked', 'repairAttempts', 'totalDurationMs', 'updatedAt'])
+          && isProjectOwner(projectId);
+        allow delete: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(projectId)
+          && isValidId(missionId)
           && existing().ownerId == request.auth.uid
           && isProjectOwner(projectId);
       }
