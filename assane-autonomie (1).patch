@@ -1,0 +1,763 @@
+diff --git a/package.json b/package.json
+index 53d47b0..e50aa12 100644
+--- a/package.json
++++ b/package.json
+@@ -40,7 +40,7 @@
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+     "autoprefixer": "^10.4.21",
+-    "esbuild": "^0.25.0",
++    "esbuild": "^0.28.0",
+     "tailwindcss": "^4.3.3",
+     "tsx": "^4.21.0",
+     "typescript": "^7.0.2",
+diff --git a/server.ts b/server.ts
+index d265ea8..b5b9af8 100644
+--- a/server.ts
++++ b/server.ts
+@@ -131,6 +131,7 @@ import {
+   readCollaborativeMission,
+   saveCollaborativeMission,
+ } from './server/agentMemory.ts';
++import { analyzeImageWithVision } from './server/vision.ts';
+ 
+ async function startServer(): Promise<void> {
+   const app = express();
+@@ -1955,6 +1956,53 @@ async function startServer(): Promise<void> {
+     }
+   });
+ 
++  // Images envoyées par l'utilisateur : enregistrées dans uploads/ du projet + analysées par la vision
++  app.post('/api/agent-tools/upload-image', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
++    if (!req.user?.uid) {
++      res.status(401).json({ error: 'Authentification requise.' });
++      return;
++    }
++    const { projectId, fileName, dataUrl, question } = req.body || {};
++    const match = typeof dataUrl === 'string' ? /^data:(image\/(png|jpeg|jpg|webp|gif));base64,(.+)$/.exec(dataUrl) : null;
++    if (!match) {
++      res.status(400).json({ error: 'Image invalide (formats acceptés : PNG, JPEG, WEBP, GIF).' });
++      return;
++    }
++    try {
++      const safeProjectId = String(projectId || 'default-workspace').replace(/[^a-zA-Z0-9_-]/g, '_');
++      const projectRoot = resolveProjectDir(req.user.uid, safeProjectId);
++      const buffer = Buffer.from(match[3], 'base64');
++      if (buffer.length > 6 * 1024 * 1024) {
++        res.status(413).json({ error: 'Image trop lourde (max 6 Mo).' });
++        return;
++      }
++      const ext = match[2] === 'jpeg' || match[2] === 'jpg' ? 'jpg' : match[2];
++      const baseName = String(fileName || 'image')
++        .replace(/\.[a-z0-9]+$/i, '')
++        .replace(/[^a-zA-Z0-9_-]/g, '_')
++        .slice(0, 40) || 'image';
++      const relPath = `uploads/${Date.now()}_${baseName}.${ext}`;
++      const uploadDir = path.join(projectRoot, 'uploads');
++      fs.mkdirSync(uploadDir, { recursive: true });
++      fs.writeFileSync(path.join(projectRoot, relPath), buffer);
++      const vision = await analyzeImageWithVision({
++        buffer,
++        mimeType: match[1] === 'image/jpg' ? 'image/jpeg' : match[1],
++        question: typeof question === 'string' && question.trim() ? question : undefined,
++      });
++      res.json({
++        ok: true,
++        path: relPath,
++        bytes: buffer.length,
++        description: vision.ok ? vision.description : '',
++        visionEngine: vision.engine,
++        visionError: vision.ok ? undefined : vision.error,
++      });
++    } catch (err) {
++      res.status(500).json({ error: err instanceof Error ? err.message : 'Erreur enregistrement image.' });
++    }
++  });
++
+   // List persistent collaborative missions for a project (enables resume-after-failure across reloads)
+   app.get('/api/agent-tools/missions/:projectId', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+     try {
+diff --git a/server/agentToolsBridge.ts b/server/agentToolsBridge.ts
+index ddd94b0..9af966c 100644
+--- a/server/agentToolsBridge.ts
++++ b/server/agentToolsBridge.ts
+@@ -91,6 +91,8 @@ import {
+   executeSafeTerminalCommand,
+ } from './multiRuntime.ts';
+ import { inspectWebTarget } from './webInspector.ts';
++import { analyzeImageWithVision, guessImageMime } from './vision.ts';
++import { searchTheWeb } from './webSearch.ts';
+ import {
+   AssanePlaywrightBrowser,
+   getPlaywrightAvailability,
+@@ -108,6 +110,8 @@ export type AgentToolName =
+   | 'workspace_shell'
+   | 'workspace_web_fetch'
+   | 'workspace_browser_inspect'
++  | 'workspace_web_search'
++  | 'workspace_view_image'
+   | 'workspace_memory'
+   | 'workspace_install_deps'
+   | 'workspace_start_server'
+@@ -299,6 +303,39 @@ export const AGENT_TOOLS: OpenAiToolSchema[] = [
+       },
+     },
+   },
++  {
++    type: 'function',
++    function: {
++      name: 'workspace_web_search',
++      description:
++        'Recherche réellement sur Internet (Google Search via Gemini, sinon DuckDuckGo/Wikipédia) : documentation, solution à une erreur, version d’une librairie, informations récentes. Renvoie une réponse résumée et des liens.',
++      parameters: {
++        type: 'object',
++        properties: {
++          query: { type: 'string', description: 'Requête de recherche précise, ex: "vite 8 error Could not resolve entry module"' },
++        },
++        required: ['query'],
++        additionalProperties: false,
++      },
++    },
++  },
++  {
++    type: 'function',
++    function: {
++      name: 'workspace_view_image',
++      description:
++        'Regarde réellement une image du workspace avec un modèle de vision : capture d’écran Playwright (screenshotPath), image envoyée par l’utilisateur (uploads/...), logo ou asset. Répond à une question précise sur l’image.',
++      parameters: {
++        type: 'object',
++        properties: {
++          path: { type: 'string', description: 'Chemin relatif de l’image, ex: .assane_runtime/screenshots/shot_123.png ou uploads/photo.png' },
++          question: { type: 'string', description: 'Ce que tu veux vérifier sur l’image.' },
++        },
++        required: ['path'],
++        additionalProperties: false,
++      },
++    },
++  },
+   {
+     type: 'function',
+     function: {
+@@ -616,6 +653,31 @@ const GEMINI_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
+       },
+     },
+   },
++  {
++    name: 'workspace_web_search',
++    description:
++      'Recherche réellement sur Internet (documentation, solution à une erreur, informations récentes) et renvoie une réponse résumée avec des liens.',
++    parameters: {
++      type: Type.OBJECT,
++      properties: {
++        query: { type: Type.STRING, description: 'Requête de recherche précise.' },
++      },
++      required: ['query'],
++    },
++  },
++  {
++    name: 'workspace_view_image',
++    description:
++      'Regarde réellement une image du workspace (capture Playwright, image envoyée par l’utilisateur dans uploads/, asset) avec un modèle de vision et répond à une question dessus.',
++    parameters: {
++      type: Type.OBJECT,
++      properties: {
++        path: { type: Type.STRING, description: 'Chemin relatif de l’image.' },
++        question: { type: Type.STRING, description: 'Ce que tu veux vérifier sur l’image.' },
++      },
++      required: ['path'],
++    },
++  },
+   {
+     name: 'workspace_memory',
+     description: 'Lit ou sauvegarde la mémoire persistante du projet (faits, architecture, ce qui fonctionne, ce qui manque).',
+@@ -1381,6 +1443,52 @@ export async function dispatchAgentTool(
+     })) as unknown as Record<string, unknown>;
+   }
+ 
++  if (name === 'workspace_web_search') {
++    const query = typeof args.query === 'string' ? args.query : '';
++    const outcome = await searchTheWeb(query, context.signal);
++    await appendRunnerLog(context.uid, context.projectId, {
++      level: outcome.ok ? 'success' : 'error',
++      source: 'web-search',
++      message: `Recherche web (${outcome.engine}) : ${query.slice(0, 120)} -> ${outcome.results.length} résultat(s)`,
++    });
++    return {
++      ok: outcome.ok,
++      query: outcome.query,
++      engine: outcome.engine,
++      answer: outcome.answer ? outcome.answer.slice(0, 4000) : undefined,
++      results: outcome.results,
++      error: outcome.error,
++    };
++  }
++
++  if (name === 'workspace_view_image') {
++    const rel = typeof args.path === 'string' ? args.path.trim() : '';
++    if (!rel) return { ok: false, error: 'Paramètre path requis.' };
++    let full: string;
++    try {
++      full = safePath(context.projectRoot, rel);
++    } catch (err) {
++      return { ok: false, error: err instanceof Error ? err.message : 'Chemin invalide.' };
++    }
++    if (!fsSync.existsSync(full)) {
++      return { ok: false, error: `Image introuvable : ${rel}` };
++    }
++    const buffer = await fs.readFile(full);
++    const vision = await analyzeImageWithVision({
++      buffer,
++      mimeType: guessImageMime(rel, buffer),
++      question: typeof args.question === 'string' ? args.question : undefined,
++      signal: context.signal,
++    });
++    return {
++      ok: vision.ok,
++      path: rel,
++      engine: vision.engine,
++      description: vision.description,
++      error: vision.error,
++    };
++  }
++
+   if (name === 'workspace_browser_inspect') {
+     const rawUrl = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : 'preview';
+     let targetUrl = rawUrl;
+@@ -1422,8 +1530,37 @@ export async function dispatchAgentTool(
+         message: `Chromium ${report.viewport.width}x${report.viewport.height} ${report.url} -> ok=${report.ok}, issues=${report.issues.length}, png=${screenshotBytes}o`,
+         durationMs: report.durationMs,
+       });
++      // Sauvegarde la capture dans le workspace et la fait REGARDER par le modèle de vision
++      let screenshotPath: string | undefined;
++      let visualReview: string | undefined;
++      if (report.screenshotBase64 && screenshotBytes > 0) {
++        try {
++          const shotDir = safePath(context.projectRoot, '.assane_runtime/screenshots');
++          await fs.mkdir(shotDir, { recursive: true });
++          const fileName = `shot_${Date.now()}_${report.viewport.width}x${report.viewport.height}.png`;
++          const shotBuffer = Buffer.from(report.screenshotBase64, 'base64');
++          await fs.writeFile(path.join(shotDir, fileName), shotBuffer);
++          screenshotPath = `.assane_runtime/screenshots/${fileName}`;
++          if (args.visualReview !== false) {
++            const vision = await analyzeImageWithVision({
++              buffer: shotBuffer,
++              mimeType: 'image/png',
++              question:
++                typeof args.visualQuestion === 'string' && args.visualQuestion.trim()
++                  ? args.visualQuestion
++                  : "Tu vérifies la capture d'écran d'un site web en cours de développement. Décris en français ce qui est réellement affiché (sections, textes, boutons, images) puis liste précisément les problèmes visuels : page blanche, éléments cassés ou mal alignés, texte illisible ou qui déborde, images manquantes, contraste faible, erreurs affichées.",
++              signal: context.signal,
++            });
++            visualReview = vision.ok ? vision.description.slice(0, 3000) : vision.error;
++          }
++        } catch (err) {
++          visualReview = `Analyse visuelle indisponible : ${err instanceof Error ? err.message : String(err)}`;
++        }
++      }
+       // Omit raw base64 PNG from LLM text context to avoid blowing token limits
+       return {
++        screenshotPath,
++        visualReview,
+         ok: report.ok,
+         url: report.url,
+         title: report.title,
+@@ -1717,6 +1854,20 @@ export async function dispatchAgentTool(
+       const rawCmd = typeof args.command === 'string' ? args.command.trim() : '';
+       const parsed = parseSafeCommand(rawCmd);
+       if (!parsed || !isCommandAllowed(parsed.command, parsed.args)) {
++        // Au lieu de refuser, on passe par le terminal sécurisé (node, npm, npx, python3, git, ls, cat...)
++        if (rawCmd) {
++          const viaShell = (await executeSafeTerminalCommand({
++            uid: context.uid,
++            projectId: context.projectId,
++            projectRoot: context.projectRoot,
++            cwd,
++            command: rawCmd,
++            signal: context.signal,
++          })) as unknown as Record<string, unknown>;
++          if (!viaShell.blocked) {
++            return { ...viaShell, executedVia: 'workspace_shell' };
++          }
++        }
+         return {
+           ok: false,
+           blocked: true,
+@@ -1982,6 +2133,9 @@ Tu disposes d'outils backend réels et exécutables :
+ - workspace_python_run : exécuter réellement Python 3 (script .py, code inline, ou vérification py_compile / unittest / pytest)
+ - workspace_shell : terminal sécurisé multi-langages maîtrisant Ubuntu/Linux (ls, cat, grep, find, mkdir, cp, mv, rm, git, node, npm, python3, php, go, cargo, bash -n) et les commandes courantes Windows CMD/PowerShell traduites automatiquement en sécurité
+ - workspace_web_fetch : inspecter réellement l'aperçu local ("preview") en vérifiant HTML, chargement HTTP 200 et types MIME de chaque fichier CSS/JS, risques console, formulaires et boutons, ou tester/analyser un site ou une API web publique http(s) (structure, navigation, indices API, JSON)
++- workspace_browser_inspect : ouvrir réellement la page dans un vrai navigateur Chromium (Playwright) : erreurs JavaScript runtime, console.error, requêtes réseau échouées, capture d'écran PNG enregistrée (screenshotPath) ET analysée automatiquement par un modèle de vision (visualReview)
++- workspace_view_image : regarder réellement une image (capture d'écran, image envoyée par l'utilisateur dans uploads/, logo) et répondre à une question dessus
++- workspace_web_search : rechercher réellement sur Internet (documentation, solution d'une erreur, versions de librairies, informations récentes)
+ - workspace_memory : lire ou sauvegarder la mémoire persistante du projet (architecture, faits, lien Cloudflare Pages publié, ce qui fonctionne, problèmes connus, éléments manquants)
+ - workspace_install_deps : installer les dépendances npm réelles de package.json
+ - workspace_start_server : démarrer un véritable serveur HTTP d'aperçu local (127.0.0.1:<port>)
+@@ -2001,7 +2155,9 @@ PRINCIPES D'AUTONOMIE, SÉCURITÉ ET AUTO-TEST (PIPELINE OBLIGATOIRE) :
+ 4. Installe les dépendances uniquement si nécessaire (workspace_install_deps), puis exécute les scripts réels de package.json (workspace_build / npx tsc --noEmit / python3 -m py_compile selon la stack). Si la même erreur se répète 2 fois, change immédiatement de stratégie.
+ 5. Écris et exécute de vrais tests adaptés (workspace_run_tests) pour les cas critiques et cas limites.
+ 6. Démarre le serveur d'aperçu (workspace_start_server) puis appelle workspace_web_fetch (url: "preview") pour vérifier le statut HTTP, Content-Type et le début du corps (~200 caractères) de chaque JS/CSS. En cas d'erreur "Unexpected token '<'", ne devine pas : vérifie htmlFallbackIssues (URL, statut, Content-Type, bodySnippet) pour identifier si du HTML SPA est servi à la place d'un script JS (base path, build absent, fallback).
+-7. Transparence obligatoire : Playwright/Chromium n'est pas installé dans ce conteneur serveur. workspace_web_fetch est une sonde HTTP/HTML statique (JS non exécuté côté serveur). Ne prétends JAMAIS avoir exécuté de vrais tests navigateur, capturé des erreurs console runtime, ni vérifié un événement de téléchargement si cela n'a pas été réellement exécuté dans un navigateur.
++7. Vérification visuelle obligatoire pour tout site web : après la sonde HTTP, appelle workspace_browser_inspect (url: "preview"). Lis "issues" (erreurs JS, console, réseau) et "visualReview" (ce que la page affiche vraiment). Si la page est blanche, cassée ou ne correspond pas à la demande, corrige puis revérifie. Teste aussi en mobile (width: 390, height: 844). Si workspace_browser_inspect échoue (Chromium indisponible sur ce serveur), dis-le honnêtement et ne prétends jamais avoir vu la page.
++7b. Quand une erreur est inconnue ou se répète, cherche la solution avec workspace_web_search avant de réessayer. Quand l'utilisateur joint une image (chemin uploads/...), regarde-la avec workspace_view_image avant de coder.
++7c. Explique ton travail : dans le champ texte de chaque tour, écris une phrase courte sur ce que tu fais et pourquoi. Ne t'arrête pas tant que la demande complète n'est pas réalisée et vérifiée.
+ 8. Sauvegarde la mémoire du projet (workspace_memory, action: "save") avec faits vérifiés, erreurs restantes et limites honnêtes.
+ 
+ RAPPORT FINAL OBLIGATOIRE EN FRANÇAIS :
+@@ -2013,7 +2169,12 @@ Inspection de l'aperçu web et chargement CSS :
+ Erreurs rencontrées et corrigées automatiquement :
+ Conformité à la demande et statut de déploiement :`;
+ 
+-const ZAI_TOOL_MODELS = ['glm-4.5-flash', 'glm-4.7-flash'];
++// glm-4.7-flash = modèle GRATUIT actuel (glm-4.5-flash est retiré et redirigé vers lui)
++const ZAI_TOOL_MODELS = ['glm-4.7-flash', 'glm-4.5-flash'];
++// Désactive la « réflexion » de GLM par défaut pour des réponses beaucoup plus rapides.
++// Mets ZAI_THINKING=enabled dans .env pour la réactiver (plus lent mais plus réfléchi).
++const ZAI_THINKING_MODE = process.env.ZAI_THINKING?.trim() === 'enabled' ? 'enabled' : 'disabled';
++let zaiThinkingParamSupported = true;
+ 
+ function markZaiOverloaded(errOrStatus: unknown): void {
+   const msg = errOrStatus instanceof Error ? errOrStatus.message : String(errOrStatus || '');
+@@ -2139,6 +2300,7 @@ async function callZaiWithTools(
+             tool_choice: 'auto',
+             temperature: 0.2,
+             max_tokens: 8192,
++            ...(zaiThinkingParamSupported ? { thinking: { type: ZAI_THINKING_MODE } } : {}),
+           }),
+           signal: combinedSignal,
+         });
+@@ -2146,6 +2308,11 @@ async function callZaiWithTools(
+           const errText = await response.text().catch(() => '');
+           const err = new Error(`Erreur Z.ai tool-calling (HTTP ${response.status}): ${errText.slice(0, 180)}`);
+           lastErr = err;
++          if (response.status === 400 && zaiThinkingParamSupported && /thinking/i.test(errText)) {
++            // Le modèle n'accepte pas le paramètre "thinking" : on réessaie sans
++            zaiThinkingParamSupported = false;
++            continue;
++          }
+           if (
+             response.status === 429 ||
+             response.status === 503 ||
+@@ -2274,6 +2441,8 @@ function stageForTool(tool: AgentToolName): AgentStageKey {
+     case 'workspace_get_logs':
+     case 'workspace_web_fetch':
+     case 'workspace_browser_inspect':
++    case 'workspace_web_search':
++    case 'workspace_view_image':
+     case 'workspace_memory':
+       return 'inspect';
+     case 'workspace_write_file':
+@@ -2859,6 +3028,8 @@ export async function runOpenAiAgentToolsLoop(
+       workspace_shell: `Terminal : ${String(parsedArgs.command || '').slice(0, 60)}`,
+       workspace_web_fetch: `Inspection web : ${String(parsedArgs.url || 'preview').slice(0, 50)}`,
+       workspace_browser_inspect: `Chromium Playwright : ${String(parsedArgs.url || 'preview').slice(0, 50)}`,
++      workspace_web_search: `Recherche web : ${String(parsedArgs.query || '').slice(0, 60)}`,
++      workspace_view_image: `Analyse visuelle : ${String(parsedArgs.path || 'image').slice(0, 60)}`,
+       workspace_memory:
+         parsedArgs.action === 'save'
+           ? 'Mise à jour de la mémoire du projet'
+diff --git a/server/ai.ts b/server/ai.ts
+index b454222..a2eec34 100644
+--- a/server/ai.ts
++++ b/server/ai.ts
+@@ -112,7 +112,7 @@ async function callZaiJsonRaw(systemPrompt: string, userPrompt: string): Promise
+   }
+ 
+   const endpoint = 'https://api.z.ai/api/paas/v4/chat/completions';
+-  const candidateModels = ['glm-4.5-flash', 'glm-4.7-flash'];
++  const candidateModels = ['glm-4.7-flash', 'glm-4.5-flash']; // 4.7-flash = modèle gratuit actuel
+   let lastStatus = 500;
+   let lastErrMsg = '';
+ 
+@@ -1402,7 +1402,7 @@ ${input.projectName ? `Contexte : projet actif ${input.projectName}.` : ''}`;
+         'Content-Type': 'application/json',
+       },
+       body: JSON.stringify({
+-        model: 'glm-4.5-flash',
++        model: 'glm-4.7-flash',
+         temperature: 0.5,
+         messages,
+       }),
+@@ -1524,7 +1524,7 @@ export async function runRawCodeLoopTurn(input: {
+           'Content-Type': 'application/json',
+         },
+         body: JSON.stringify({
+-          model: iteration >= 2 ? 'glm-4.7-flash' : 'glm-4.5-flash',
++          model: 'glm-4.7-flash',
+           temperature: 0.2,
+           messages: [
+             { role: 'system', content: systemPrompt },
+diff --git a/server/vision.ts b/server/vision.ts
+new file mode 100644
+index 0000000..7247898
+--- /dev/null
++++ b/server/vision.ts
+@@ -0,0 +1,137 @@
++/**
++ * ASSANE Vision — permet à l'agent de VOIR des images (captures Playwright,
++ * images envoyées par l'utilisateur) grâce à des modèles multimodaux gratuits.
++ *
++ * Ordre d'essai :
++ *   1. Gemini (offre gratuite) : gemini-4-hydrogen puis gemini-3.5-flash-lite
++ *   2. Z.ai : glm-4.6v-flash (modèle de vision gratuit)
++ */
++import { GoogleGenAI } from '@google/genai';
++
++const GEMINI_VISION_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
++const ZAI_VISION_MODELS = ['glm-4.6v-flash'];
++const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
++
++export interface VisionResult {
++  ok: boolean;
++  description: string;
++  engine: string;
++  error?: string;
++}
++
++export function guessImageMime(fileName: string, buffer?: Buffer): string {
++  const lower = fileName.toLowerCase();
++  if (buffer && buffer.length > 4) {
++    if (buffer[0] === 0x89 && buffer[1] === 0x50) return 'image/png';
++    if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg';
++    if (buffer[0] === 0x47 && buffer[1] === 0x49) return 'image/gif';
++    if (buffer.slice(0, 4).toString() === 'RIFF') return 'image/webp';
++  }
++  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
++  if (lower.endsWith('.webp')) return 'image/webp';
++  if (lower.endsWith('.gif')) return 'image/gif';
++  return 'image/png';
++}
++
++function firstGeminiKey(): string | null {
++  const raw = process.env.GEMINI_API_KEY?.trim();
++  if (!raw) return null;
++  return raw.split(',').map((k) => k.trim()).filter(Boolean)[0] || null;
++}
++
++export async function analyzeImageWithVision(params: {
++  buffer: Buffer;
++  mimeType?: string;
++  question?: string;
++  signal?: AbortSignal;
++}): Promise<VisionResult> {
++  const { buffer } = params;
++  if (!buffer || buffer.length === 0) {
++    return { ok: false, description: '', engine: 'none', error: 'Image vide.' };
++  }
++  if (buffer.length > MAX_IMAGE_BYTES) {
++    return { ok: false, description: '', engine: 'none', error: 'Image trop lourde (max 8 Mo).' };
++  }
++  const mimeType = params.mimeType || guessImageMime('image.png', buffer);
++  const question =
++    params.question?.trim() ||
++    "Décris précisément cette image en français : contenu, textes visibles, mise en page, couleurs, et tout problème visuel (éléments cassés, texte illisible, chevauchements, page blanche, erreurs affichées).";
++  const base64 = buffer.toString('base64');
++  const errors: string[] = [];
++
++  // 1. Gemini
++  const geminiKey = firstGeminiKey();
++  if (geminiKey) {
++    const ai = new GoogleGenAI({ apiKey: geminiKey });
++    for (const model of GEMINI_VISION_MODELS) {
++      if (params.signal?.aborted) break;
++      try {
++        const response = await ai.models.generateContent({
++          model,
++          contents: [
++            {
++              role: 'user',
++              parts: [{ inlineData: { mimeType, data: base64 } }, { text: question }],
++            },
++          ],
++          config: { maxOutputTokens: 2048, temperature: 0.2, abortSignal: AbortSignal.timeout(60_000) },
++        });
++        const text = (response.text || '').trim();
++        if (text) return { ok: true, description: text, engine: 'ASSANE Vision (Core)' };
++        errors.push(`${model}: réponse vide`);
++      } catch (err) {
++        errors.push(`${model}: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`);
++      }
++    }
++  }
++
++  // 2. Z.ai vision gratuite
++  const zaiKey = process.env.ZAI_API_KEY?.trim();
++  if (zaiKey) {
++    for (const model of ZAI_VISION_MODELS) {
++      if (params.signal?.aborted) break;
++      try {
++        const response = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
++          method: 'POST',
++          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${zaiKey}` },
++          body: JSON.stringify({
++            model,
++            max_tokens: 2048,
++            temperature: 0.2,
++            messages: [
++              {
++                role: 'user',
++                content: [
++                  { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64}` } },
++                  { type: 'text', text: question },
++                ],
++              },
++            ],
++          }),
++          signal: AbortSignal.timeout(60_000),
++        });
++        if (!response.ok) {
++          errors.push(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 160)}`);
++          continue;
++        }
++        const data = (await response.json()) as {
++          choices?: Array<{ message?: { content?: string } }>;
++        };
++        const text = data.choices?.[0]?.message?.content?.trim();
++        if (text) return { ok: true, description: text, engine: 'ASSANE Vision (Flash)' };
++        errors.push(`${model}: réponse vide`);
++      } catch (err) {
++        errors.push(`${model}: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`);
++      }
++    }
++  }
++
++  return {
++    ok: false,
++    description: '',
++    engine: 'none',
++    error: errors.length
++      ? `Analyse visuelle impossible : ${errors.join(' | ')}`
++      : 'Aucune clé GEMINI_API_KEY ou ZAI_API_KEY configurée pour la vision.',
++  };
++}
+diff --git a/server/webSearch.ts b/server/webSearch.ts
+new file mode 100644
+index 0000000..e31cd17
+--- /dev/null
++++ b/server/webSearch.ts
+@@ -0,0 +1,142 @@
++/**
++ * ASSANE Web Search — recherche sur Internet sans clé payante.
++ *
++ * Ordre d'essai :
++ *   1. Gemini + Google Search (inclus dans l'offre gratuite, avec limites journalières)
++ *   2. DuckDuckGo HTML (gratuit, peut être bloqué depuis certains serveurs)
++ *   3. Wikipédia (toujours disponible, pour les définitions et faits généraux)
++ */
++import { GoogleGenAI } from '@google/genai';
++
++export interface WebSearchResult {
++  title: string;
++  url: string;
++  snippet: string;
++}
++
++export interface WebSearchOutcome {
++  ok: boolean;
++  query: string;
++  engine: string;
++  answer?: string;
++  results: WebSearchResult[];
++  error?: string;
++}
++
++const GEMINI_SEARCH_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
++
++function decodeHtml(s: string): string {
++  return s
++    .replace(/<[^>]+>/g, '')
++    .replace(/&amp;/g, '&')
++    .replace(/&quot;/g, '"')
++    .replace(/&#x27;|&#39;/g, "'")
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&nbsp;/g, ' ')
++    .replace(/\s+/g, ' ')
++    .trim();
++}
++
++async function searchWithGemini(query: string, signal?: AbortSignal): Promise<WebSearchOutcome | null> {
++  const key = process.env.GEMINI_API_KEY?.split(',').map((k) => k.trim()).filter(Boolean)[0];
++  if (!key) return null;
++  const ai = new GoogleGenAI({ apiKey: key });
++  for (const model of GEMINI_SEARCH_MODELS) {
++    if (signal?.aborted) return null;
++    try {
++      const response = await ai.models.generateContent({
++        model,
++        contents: `Recherche sur le web et réponds de façon factuelle et concise (en français) : ${query}`,
++        config: {
++          tools: [{ googleSearch: {} }],
++          maxOutputTokens: 2048,
++          temperature: 0.1,
++          abortSignal: AbortSignal.timeout(45_000),
++        },
++      });
++      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
++      const results: WebSearchResult[] = chunks
++        .map((c) => ({ title: c.web?.title || '', url: c.web?.uri || '', snippet: '' }))
++        .filter((r) => r.url)
++        .slice(0, 8);
++      const answer = (response.text || '').trim();
++      if (answer || results.length) {
++        return { ok: true, query, engine: 'Google Search (Gemini)', answer, results };
++      }
++    } catch {
++      continue;
++    }
++  }
++  return null;
++}
++
++async function searchWithDuckDuckGo(query: string, signal?: AbortSignal): Promise<WebSearchOutcome | null> {
++  try {
++    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=fr-fr`, {
++      headers: {
++        'User-Agent':
++          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36',
++        'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8',
++      },
++      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
++    });
++    if (!res.ok) return null;
++    const html = await res.text();
++    const results: WebSearchResult[] = [];
++    const blockRe = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
++    let m: RegExpExecArray | null;
++    while ((m = blockRe.exec(html)) && results.length < 8) {
++      let url = m[1];
++      const uddg = /[?&]uddg=([^&]+)/.exec(url);
++      if (uddg) url = decodeURIComponent(uddg[1]);
++      if (url.startsWith('//')) url = `https:${url}`;
++      results.push({ title: decodeHtml(m[2]), url, snippet: decodeHtml(m[3] || '') });
++    }
++    if (!results.length) return null;
++    return { ok: true, query, engine: 'DuckDuckGo', results };
++  } catch {
++    return null;
++  }
++}
++
++async function searchWithWikipedia(query: string, signal?: AbortSignal): Promise<WebSearchOutcome | null> {
++  try {
++    const url = `https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=6&origin=*`;
++    const res = await fetch(url, {
++      headers: { 'User-Agent': 'ASSANE-AI/1.0 (agent de recherche)' },
++      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
++    });
++    if (!res.ok) return null;
++    const data = (await res.json()) as { query?: { search?: Array<{ title: string; snippet: string }> } };
++    const results = (data.query?.search || []).map((r) => ({
++      title: r.title,
++      url: `https://fr.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}`,
++      snippet: decodeHtml(r.snippet),
++    }));
++    if (!results.length) return null;
++    return { ok: true, query, engine: 'Wikipédia', results };
++  } catch {
++    return null;
++  }
++}
++
++export async function searchTheWeb(rawQuery: string, signal?: AbortSignal): Promise<WebSearchOutcome> {
++  const query = String(rawQuery || '').trim().slice(0, 300);
++  if (!query) return { ok: false, query, engine: 'none', results: [], error: 'Requête vide.' };
++
++  const outcome =
++    (await searchWithGemini(query, signal)) ||
++    (await searchWithDuckDuckGo(query, signal)) ||
++    (await searchWithWikipedia(query, signal));
++
++  return (
++    outcome || {
++      ok: false,
++      query,
++      engine: 'none',
++      results: [],
++      error: 'Aucun moteur de recherche disponible (quota Gemini atteint et DuckDuckGo/Wikipédia injoignables).',
++    }
++  );
++}
+diff --git a/src/components/AssistantWorkspace.tsx b/src/components/AssistantWorkspace.tsx
+index 049fb4f..e7e4b25 100644
+--- a/src/components/AssistantWorkspace.tsx
++++ b/src/components/AssistantWorkspace.tsx
+@@ -220,6 +220,32 @@ interface AgentCheckpointState {
+   updatedAt: string;
+ }
+ 
++
++async function resizeImageToDataUrl(file: File, maxSide: number): Promise<string> {
++  const original = await new Promise<string>((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onload = () => resolve(String(reader.result || ''));
++    reader.onerror = () => reject(new Error('Lecture de l’image impossible.'));
++    reader.readAsDataURL(file);
++  });
++  if (file.type === 'image/gif') return original;
++  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
++    const el = new Image();
++    el.onload = () => resolve(el);
++    el.onerror = () => reject(new Error('Image illisible.'));
++    el.src = original;
++  });
++  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
++  if (scale === 1 && file.size < 1_500_000) return original;
++  const canvas = document.createElement('canvas');
++  canvas.width = Math.round(img.width * scale);
++  canvas.height = Math.round(img.height * scale);
++  const ctx = canvas.getContext('2d');
++  if (!ctx) return original;
++  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
++  return canvas.toDataURL('image/jpeg', 0.85);
++}
++
+ export function AssistantWorkspace({
+   userId,
+   project,
+@@ -606,10 +632,41 @@ export function AssistantWorkspace({
+     const file = e.target.files?.[0];
+     if (!file) return;
+     if (file.type.startsWith('image/')) {
+-      setAttachedContext({
+-        name: file.name,
+-        content: `[Image jointe par l'utilisateur : ${file.name} (${Math.round(file.size / 1024)} Ko)]`,
+-      });
++      // L'image est réduite, enregistrée dans uploads/ du projet puis ANALYSÉE par la vision :
++      // l'IA reçoit sa description et peut la revoir avec workspace_view_image.
++      setAttachedContext({ name: file.name, content: `[Analyse de l'image ${file.name} en cours...]` });
++      e.target.value = '';
++      try {
++        const dataUrl = await resizeImageToDataUrl(file, 1600);
++        const headers = await getAuthHeaders();
++        const resp = await fetch('/api/agent-tools/upload-image', {
++          method: 'POST',
++          headers: { ...headers, 'Content-Type': 'application/json' },
++          body: JSON.stringify({ projectId: project.id, fileName: file.name, dataUrl }),
++        });
++        const data = (await resp.json().catch(() => ({}))) as {
++          path?: string;
++          description?: string;
++          visionError?: string;
++          error?: string;
++        };
++        if (!resp.ok || !data.path) throw new Error(data.error || `HTTP ${resp.status}`);
++        setAttachedContext({
++          name: file.name,
++          content:
++            `[Image jointe par l'utilisateur : ${file.name}, enregistrée dans le workspace sous ${data.path}. ` +
++            `Regarde-la avec workspace_view_image (path: "${data.path}") si tu as besoin de détails.]\n` +
++            (data.description
++              ? `[Description de l'image par ASSANE Vision]\n${data.description.slice(0, 4000)}`
++              : `[Analyse visuelle indisponible : ${data.visionError || 'erreur inconnue'}]`),
++        });
++      } catch (err) {
++        setAttachedContext({
++          name: file.name,
++          content: `[Image jointe : ${file.name} — échec de l'envoi (${err instanceof Error ? err.message : 'erreur'}). L'IA ne peut pas la voir.]`,
++        });
++      }
++      return;
+     } else {
+       const text = await file.text();
+       setAttachedContext({
